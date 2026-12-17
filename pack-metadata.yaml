@@ -1,0 +1,49 @@
+# pack-metadata.yaml
+#
+# Read hourly by the Nebari pack dashboard
+# (https://github.com/nebari-dev/software-pack-dashboard), which renders this
+# pack's row from it. Schema:
+#   https://github.com/nebari-dev/software-pack-dashboard/blob/main/schema/pack-metadata.schema.json
+#
+# Validate locally:
+#   uvx check-jsonschema \
+#     --schemafile https://raw.githubusercontent.com/nebari-dev/software-pack-dashboard/main/schema/pack-metadata.schema.json \
+#     pack-metadata.yaml
+
+# Must equal the GitHub repository name.
+name: cvat-pack
+
+display_name: CVAT Pack
+
+# One sentence, at most 200 characters.
+description: CVAT Community on Nebari, signed in through Keycloak at the gateway, with group-based access, admin mapping and a read-only connected file share.
+
+# experimental | alpha | beta | ga. Definitions and the promotion checklist:
+#   https://github.com/nebari-dev/software-pack-template/blob/main/docs/release-readiness-checklist.md
+# Experimental until it has run the happy path on a current NIC dev cluster.
+level: experimental
+
+# The accountable engineer's GitHub username, without "@".
+owner: oldsj
+
+deprecated: false
+
+# Required only at level ga.
+product_owner: null
+
+# full: the chart emits a NebariApp for routing, TLS, the Keycloak client and
+# the landing-page card.
+nebariapp_integration: full
+
+# The login runs at the Nebari gateway, from the NebariApp's Keycloak client:
+# there is no install without the Nebari operator.
+scope:
+  standalone-supported: no
+
+# No docs site yet; the README is the documentation.
+docs_site: false
+
+demo_notes: |
+  Needs the Secrets cvat-postgres-secret, cvat-redis-secret and
+  cvat-kvrocks-secret before the first sync (README). No serverless
+  auto-annotation. One CVAT per namespace.

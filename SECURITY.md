@@ -8,11 +8,11 @@ Security fixes are made on `main` and shipped in the next release. Only the most
 
 Please do not report security vulnerabilities through public GitHub issues, pull requests, or discussions.
 
-Report them privately through GitHub's private vulnerability reporting: [open a new advisory](https://github.com/nebari-dev/software-pack-template/security/advisories/new). Only the maintainers can see the report.
+Report them privately through GitHub's private vulnerability reporting: [open a new advisory](https://github.com/nebari-dev/cvat-pack/security/advisories/new). Only the maintainers can see the report.
 
 Please include as much of the following as you can:
 
-- The version of this template you are running, and where it is deployed
+- The version of this pack you are running, and where it is deployed
 - Steps to reproduce, or a proof of concept
 - The impact as you understand it, including what an attacker would need to exploit it
 
@@ -26,10 +26,24 @@ Please give us a reasonable chance to release a fix before disclosing the issue 
 
 In scope:
 
-- The template's chart, workflows, and default configuration that new packs inherit
+- The pack's Helm chart and its default values, including the patch this pack applies to the CVAT chart
+- The gateway login module (`chart/files/nebari_cvat`): token verification, the group gate, admin mapping, organization membership and the API password
+- How the pack integrates with Nebari: NebariApp routing, TLS, the Envoy Gateway SecurityPolicy, Keycloak authentication and the NetworkPolicies
 
 Out of scope here:
 
-- Vulnerabilities in a pack generated from this template; report those to that pack's repository
+- Vulnerabilities in upstream CVAT or its Helm chart, unless the issue is caused by how this pack configures or packages it; please report those to [CVAT](https://github.com/cvat-ai/cvat/security)
 - Vulnerabilities in the Nebari platform itself; report those to [Nebari Infrastructure Core](https://github.com/nebari-dev/nebari-infrastructure-core/security/advisories/new) or [nebari-operator](https://github.com/nebari-dev/nebari-operator/security/advisories/new)
 - Issues that require an attacker to already hold cluster-admin or cloud-account administrator credentials
+
+## Verifying Releases
+
+This repository's Helm chart is published to `quay.io/nebari/charts/nebari-cvat-pack` and signed with [Sigstore cosign](https://docs.sigstore.dev/) using keyless signing from the [helm-repository](https://github.com/nebari-dev/helm-repository) release workflow. To verify a version (replace `<version>`):
+
+```bash
+cosign verify quay.io/nebari/charts/nebari-cvat-pack:<version> \
+  --certificate-identity-regexp 'https://github\.com/nebari-dev/helm-repository/\.github/workflows/release-helm-charts\.yml@.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+See [Verifying Nebari artifacts](https://github.com/nebari-dev/.github/blob/main/verifying-nebari-artifacts.md) for build-provenance attestations and other artifact types.
