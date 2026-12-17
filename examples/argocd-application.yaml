@@ -1,0 +1,84 @@
+# Example Argo CD Application: a cluster's GitOps repository consuming a
+# released cvat-pack by git tag. Names are examples (team-a, example.com).
+#
+# The pack's values go inline (valuesObject), as in examples/nebari-values.yaml.
+# To keep them in a file in the cluster repository instead, use two sources:
+# this one with helm.valueFiles: [$values/<path>.yaml], and the cluster
+# repository with ref: values.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: team-a-cvat
+  namespace: argocd
+  annotations:
+    # Argo compares against a server-side apply dry run, so the fields the API
+    # server defaults into the cvat-backend HTTPRoute (parentRefs and
+    # backendRefs group, kind and weight) are on both sides. Without it,
+    # ServerSideApply=true reports them as drift, the Application stays
+    # OutOfSync, and every sync reruns the migration Job (a Sync hook).
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  # The project nebari-infrastructure-core makes for apps; its default project allows no source repositories.
+  project: nebari-apps
+  source:
+    repoURL: https://github.com/nebari-dev/cvat-pack.git
+    # A release tag (nebari-cvat-pack-<version>, made by the release
+    # workflow), or a commit SHA. Never a branch.
+    targetRevision: nebari-cvat-pack-0.1.0-alpha.1
+    path: chart
+    helm:
+      # The CVAT chart names its workloads, Services and Secrets after the
+      # release: cvat gives cvat-backend-server, cvat-postgres-secret and the
+      # other names the README uses.
+      releaseName: cvat
+      valuesObject:
+        hostname: cvat.example.com
+        global:
+          login:
+            groups: ["/team-a"]
+            adminGroups: ["/team-a-cvat-admins"]
+            organization: {slug: team-a, name: Team A}
+            keycloak:
+              url: https://keycloak.example.com
+        frontendClients:
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: nebari-system}}
+            podSelector: {matchLabels: {app.kubernetes.io/name: nebari-landing, app.kubernetes.io/component: webapi}}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: team-a
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      # The NebariApp, SecurityPolicy and BackendTrafficPolicy are CRDs the
+      # dry run may not know on a first sync.
+      - SkipDryRunOnMissingResource=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  # Fields the API server or a controller fills in after creation.
+  ignoreDifferences:
+    - group: apps
+      kind: StatefulSet
+      name: cvat-postgres
+      jsonPointers: [/spec/volumeClaimTemplates]
+    - group: apps
+      kind: StatefulSet
+      name: cvat-redis-master
+      jsonPointers: [/spec/volumeClaimTemplates]
+    - group: apps
+      kind: StatefulSet
+      name: cvat-kvrocks
+      jsonPointers: [/spec/volumeClaimTemplates]
+    - group: ""
+      kind: PersistentVolumeClaim
+      name: cvat-backend-data
+      jsonPointers: [/spec/volumeName, /status]

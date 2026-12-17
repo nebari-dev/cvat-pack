@@ -1,985 +1,281 @@
-# Nebari Software Pack Template
+# CVAT Pack
 
-[![Lint](https://github.com/nebari-dev/software-pack-template/actions/workflows/lint.yaml/badge.svg)](https://github.com/nebari-dev/software-pack-template/actions/workflows/lint.yaml)
-[![Test](https://github.com/nebari-dev/software-pack-template/actions/workflows/test.yaml/badge.svg)](https://github.com/nebari-dev/software-pack-template/actions/workflows/test.yaml)
-[![Integration Test](https://github.com/nebari-dev/software-pack-template/actions/workflows/test-integration.yaml/badge.svg)](https://github.com/nebari-dev/software-pack-template/actions/workflows/test-integration.yaml)
+[CVAT](https://github.com/cvat-ai/cvat) Community (Computer Vision Annotation Tool, MIT) as a Nebari software pack, behind the platform's Keycloak login. A user opens CVAT's hostname, signs in to Keycloak at the Nebari gateway, and lands in CVAT already signed in. Who gets in, who is a CVAT admin, and which organization everyone shares are Keycloak groups, set in values.
 
-A template repository for building **Nebari Software Packs** - Kubernetes
-applications that deploy on the [Nebari](https://nebari.dev) platform with
-optional routing, TLS, and OIDC authentication.
+It is for Nebari clusters that give a team an annotation tool in its own namespace: one Helm chart, `nebari-cvat-pack`, that a cluster's GitOps repository pins by release tag or commit SHA, with every cluster-specific setting (hostname, Keycloak URL, groups, node placement, storage class, a read-only file share) in values.
 
-## Table of Contents
+## Contents
 
-- [What is a Nebari Software Pack?](#what-is-a-nebari-software-pack)
-- [Prerequisites](#prerequisites)
-- [Getting Started](#getting-started)
-- [Repository Structure](#repository-structure)
-- [The NebariApp CRD](#the-nebariapp-crd)
-- [Example 1: Vanilla YAML (Plain Manifests)](#example-1-vanilla-yaml-plain-manifests)
-- [Example 2: Kustomize (Nginx)](#example-2-kustomize-nginx)
-- [Example 3: Helm - Basic Pack (Nginx)](#example-3-helm---basic-pack-nginx)
-- [Example 4: Helm - Auth-Aware Pack (FastAPI)](#example-4-helm---auth-aware-pack-fastapi)
-- [Example 5: Helm - Wrapping an Existing Chart (Podinfo)](#example-5-helm---wrapping-an-existing-chart-podinfo)
-- [How Authentication Works](#how-authentication-works)
-- [Local Development](#local-development)
-- [CI/CD Pipeline](#cicd-pipeline)
-- [Deploying to a Nebari Cluster](#deploying-to-a-nebari-cluster)
-- [Customizing for Your Own Application](#customizing-for-your-own-application)
-- [Troubleshooting](#troubleshooting)
+| Path | What it is |
+| --- | --- |
+| `chart/` | The `nebari-cvat-pack` chart: the Nebari side (NebariApp, HTTPRoute, SecurityPolicy, BackendTrafficPolicy, NetworkPolicies, Postgres, ServiceAccount, the login module's ConfigMap) |
+| `chart/charts/cvat/` | The upstream CVAT Helm chart v2.85.0, vendored from [cvat-ai/cvat](https://github.com/cvat-ai/cvat/tree/v2.85.0/helm-chart) with its own dependencies (`charts/*.tgz`, notices inside each) and CVAT's `LICENSE`, with `patches/` applied |
+| `chart/files/nebari_cvat/` | The gateway login module: a Django settings overlay and middleware CVAT loads |
+| `patches/` | The changes to the upstream chart, applied in name order: `nodeselector.patch` (a pod `nodeSelector`, `cvat.nodeSelector`, on every CVAT component) and `pod-hardening.patch` (every CVAT container without privilege escalation or capabilities; the frontend, OPA and Kvrocks on an account of their own with no API token; the permission-fix init container with its own resources and security context) |
+| `scripts/vendor-cvat.sh` | Re-vendors the CVAT chart from a tag and re-applies `patches/` |
+| `tests/` | The login module's tests: no CVAT and no cluster, only `uv` |
+| `examples/` | `nebari-values.yaml` (CI renders it) and `argocd-application.yaml` |
+| `dev/` | `Makefile` (every check CI runs), `crd2schema.py` and `schemas/` for kubeconform |
 
-## What is a Nebari Software Pack?
+One chart, with CVAT as a vendored subchart, because CVAT on Nebari is one unit: the routes, the SecurityPolicy and the NetworkPolicies name CVAT's Services and pods, the login module only works inside CVAT's backend, and the two must change together. One chart is one Argo CD source, one release and one version for a cluster to pin. The CVAT chart stays unmodified apart from `patches/`, in its own directory, so an upgrade is a re-vendor (CI checks that the vendored chart is upstream plus the patches).
 
-A **software pack** is any Kubernetes deployment that includes a **NebariApp**
-custom resource. The NebariApp tells the
-[nebari-operator](https://github.com/nebari-dev/nebari-operator) to auto-configure:
+## How it works
 
-- **Routing** - Creates an HTTPRoute on the shared Envoy Gateway
-- **TLS** - Provisions a certificate via cert-manager
-- **Authentication** - Sets up Keycloak OIDC via an Envoy Gateway SecurityPolicy
+### Sign-in
 
-The NebariApp CRD is the integration point between your application and the
-Nebari platform. How you deploy the rest of your application is up to you -
-**Helm charts, Kustomize overlays, and plain YAML manifests** are all supported.
-All three are first-class deployment methods in ArgoCD.
+1. The NebariApp gives CVAT its hostname, the TLS listener on the Nebari gateway, a Keycloak client (`<namespace>-cvat`) with its Secret `cvat-oidc-client`, the landing-page card, and `cvat-route`, which serves CVAT's UI at `/`. The chart's `cvat-backend` HTTPRoute sends `/api`, `/admin`, `/static`, `/django-rq` and `/profiler` to CVAT's backend on the same listener.
+2. The `cvat-oidc` SecurityPolicy covers both routes with one OIDC session: unsigned visitors go to Keycloak, and every request reaches CVAT with the user's access token as `Authorization: Bearer`, replacing anything the client sent. With groups set, the gateway admits only tokens that carry one of them and were issued to this client (`azp`).
+3. CVAT loads `nebari_cvat.settings` (CVAT's production settings plus a middleware). The middleware verifies the token itself (signature against the realm's keys from the in-cluster Keycloak, issuer, expiry, `azp`, access tokens only), checks the groups again, creates or updates the user, syncs admin rights, adds the organization membership, and starts a CVAT session. CVAT trusts the verified token, not the network path or any header.
+4. A CVAT session is accepted only together with a gateway token. Its cookie alone (replayed from inside the cluster, or left in a browser after sign-out) ends the session, so it lives no longer than the Keycloak login behind it.
+5. `/api/auth/register` is refused: accounts come from Keycloak. CVAT treats an account with no password and no verified e-mail as an invitation stub, and its registration would let anyone who knows that e-mail set a password on it.
+6. Sign out is `/oauth2/logout`, which ends the Keycloak session. CVAT's own Logout ends only CVAT's session; the next page load signs the user straight back in.
 
-```mermaid
-graph LR
-    User -->|HTTPS| EG[Envoy Gateway]
-    EG -->|No session?| KC[Keycloak]
-    KC -->|Auth code| EG
-    EG -->|IdToken cookie| HR[HTTPRoute]
-    HR --> SVC[Service]
-    SVC --> Pod
+The module logs each sign-in (`gateway login: <user> (created=…, admin=…)`), each refusal and each API password change to the server pod's log. An unreachable key set answers 503 "The platform login is unavailable", not 401.
 
-    style EG fill:#e1f5fe
-    style KC fill:#fff3e0
-    style HR fill:#e8f5e9
-```
+The user is the token's `preferred_username`, and the account's e-mail is copied from the token whether or not Keycloak marks it verified. That is sound while the realm keeps "Edit username" off (Keycloak's default), so a user cannot rename themselves into another account.
+
+Keycloak is reached two ways: the browser uses the public URL (`global.login.keycloak.url`) for the sign-in and sign-out pages, and the gateway and CVAT use the in-cluster URL (`internalURL`) for tokens and the realm's keys. The token's issuer is the public URL. The SecurityPolicy names both endpoints, so Envoy Gateway never runs OIDC discovery; its `provider.issuer` is the public https URL, as the nebari-operator writes it. Envoy Gateway v1.9.1 and later reject an http issuer at translation: the policy is applied but goes `Accepted=False`, and its routes fail closed.
+
+This is a gateway login written for Nebari, not a CVAT feature. It uses no CVAT Enterprise code, image, license key or feature.
+
+### Who gets in
+
+`global.login.groups` lists the Keycloak groups admitted, as full paths (`/team-a`; no commas, which the render refuses because CVAT receives the list comma-joined). Three places enforce it: the SecurityPolicy refuses everyone else at the gateway, the login module checks the forwarded token again, and the landing card shows to those groups only. An empty list admits every user of the realm, and the render fails unless `global.login.acknowledgeAllUsers: true` says that is intended.
+
+### Admins
+
+Members of `global.login.adminGroups` are CVAT admins. Admin rights follow the Keycloak token both ways: the login module sets or clears admin at every sign-in and whenever the token's groups change (the gateway refreshes the token every few minutes), so leaving the group takes effect within minutes, and a promotion made inside CVAT lasts only until that user's next sign-in. With no admin groups, the instance has no CVAT admin.
+
+### Organization
+
+With `global.login.organization.slug` set, every user joins that organization on first sign-in, with `organization.role` (default `maintainer`), so everyone in it sees and edits every project and task. The role is set only when the membership is created; a CVAT admin can change it later. Only CVAT admins can create further organizations. The UI opens in the user's personal workspace: switch to the organization once, top right, so tasks land where the team sees them.
+
+### API password
+
+Off by default. Scripts that call `POST /api/auth/login` need a CVAT username and password, and accounts made by the gateway login have no usable password. With `global.login.apiPassword.enabled: true`, a user generates one at `https://<hostname>/api/nebari/api-password` (256 random bits, shown once, never chosen); off, that path is not served. Every public path goes through the Keycloak login, so the password works only from inside the cluster, against `cvat-backend-service:8080`, from pods the NetworkPolicies admit (`apiClients`, plus whatever the namespace's own policies allow in).
+
+Scripts that can send a token need no password: CVAT's own access tokens (`Authorization: Bearer <prefix>.<secret>`), which a signed-in user creates in CVAT, work the same way from inside the cluster, with the page off.
+
+Credentials that outlive leaving the admitted groups: an API password, the REST token `/api/auth/login` hands out for it, a CVAT access token, and any session started with them. Inside the cluster they keep working, with the rights the account had at its last gateway sign-in. Turning the page off does not revoke passwords already made. To cut an account off, deactivate it in CVAT's admin or with `manage.py shell` in the server pod; the login never reactivates it.
+
+### Connected file share
+
+CVAT's "Connected file share" lists files under `/home/django/share` on the backend pods. To offer a team's data there, mount a read-only claim made outside this chart (an S3 bucket through the [Mountpoint for Amazon S3 CSI driver](https://github.com/awslabs/mountpoint-s3-csi-driver), an NFS export, a cloud file share) at a folder under that root. `examples/nebari-values.yaml` shows it:
+
+- Add the volume and its mount to `cvat.cvat.backend.additionalVolumes` and `additionalVolumeMounts`, `readOnly: true`. Helm replaces a list you set, so copy the chart's entries (the login module) first and add yours after them; the render fails if they go missing.
+- The backend's init container runs `chmod -R 777` on `cvat.cvat.backend.permissionFix.paths`. The chart narrows these to the data volume, so the share is never walked: a read-only or object-store mount refuses `chmod`, and no backend pod would start.
+- When the mount needs a cloud identity, give it to the backend's ServiceAccount (`cvat` by default, used by the server, every worker and the migration Job, with no token mounted): `serviceAccount.annotations` for IRSA or GKE Workload Identity, or an EKS Pod Identity association for `<namespace>/cvat`. Grant it read only. Pod Identity credentials reach only pods started after the association exists: if it is added later, restart the backend (`kubectl -n <namespace> rollout restart deploy -l app=cvat-app,tier=backend`).
+
+Users then pick Create task, Select files, Connected file share. "Copy data" (advanced, off by default) decides where the media lives:
+
+- **Off:** the task references the files in place. CVAT builds chunks from them on demand and caches them for a day. A file overwritten or deleted later changes or breaks the task.
+- **On:** CVAT copies the files into its own data volume when the task is created.
+
+Archives (zip, pdf) are always extracted into the data volume. Nothing writes to the share.
+
+CVAT's own "cloud storage" feature is no substitute: it needs static keys (an access key, an account key or a service account key file) stored in CVAT, and it cannot use the pod's workload identity.
+
+### Network
+
+Every pod of the release is selected by an ingress policy, so it accepts only what a policy admits: the backend's 8080 from the gateway, OPA and `apiClients`; the UI's 8000 from the gateway and `frontendClients`; OPA, Kvrocks, Redis and Postgres from the backend pods. `cvat-catch-all-deny-ingress` covers the rest of CVAT's own pods (`app: cvat-app`) and nothing else in the namespace, so the chart can share a namespace with other apps. The gateway's pods are found by `gateway.namespace` and the `gateway.envoyproxy.io/owning-gateway-name: <gateway.name>` label.
 
 ## Prerequisites
 
-- [kubectl](https://kubernetes.io/docs/tasks/tools/)
+- A Nebari cluster with the [nebari-operator](https://github.com/nebari-dev/nebari-operator) v0.2.0 or later (NebariApp `auth.enforceAtGateway`), Envoy Gateway as its gateway, and Keycloak. The chart's objects are schema-checked against nebari-operator v0.2.0 and Envoy Gateway v1.9.4, and the same render validates against Envoy Gateway v1.6.2.
+- Access tokens for the NebariApp's client carry a `groups` claim with full group paths (Nebari's default `groups` client scope does).
+- The CVAT server pods reach the in-cluster Keycloak (`internalURL`) for the realm's keys. If Keycloak's namespace restricts ingress, admit pods labelled `app: cvat-app, tier: backend, component: server` from CVAT's namespace.
+- The namespace carries `nebari.dev/managed: "true"`. The nebari-operator ignores a NebariApp anywhere else, and the backend pods then wait forever for the `cvat-oidc-client` Secret.
+- The namespace admits Pod Security `baseline` pods: the backend's permission-fix init container runs as root to fix the data volume's permissions (with only `DAC_OVERRIDE` and `FOWNER`). Every other container in the release meets `restricted`.
+- amd64 nodes: `cvat/server` is published for amd64 only.
+- Argo CD with Server-Side Apply, or Helm 3.
 
-Depending on your deployment method:
-- [Helm 3](https://helm.sh/docs/intro/install/) (for Helm examples)
-- [Docker](https://docs.docker.com/get-docker/) (for building custom images)
+## Before the first sync
 
-For local development (optional):
-- [kind](https://kind.sigs.k8s.io/)
+Create the Secrets in CVAT's namespace. Their names follow the Helm release name (`cvat` here); values are generated in place and never printed:
 
-## Getting Started
-
-1. **Use this template** - Click "Use this template" on GitHub to create your own repo
-
-2. **Clone your new repo**
-   ```bash
-   git clone https://github.com/YOUR-ORG/YOUR-REPO.git
-   cd YOUR-REPO
-   ```
-
-3. **Pick an example** that matches your use case:
-
-   **No tooling dependencies:**
-   - `examples/vanilla-yaml/` - Plain YAML manifests, just `kubectl apply`
-   - `examples/kustomize-nginx/` - Kustomize overlays for per-environment config
-
-   **Helm-based:**
-   - `examples/basic-nginx/` - Simplest possible Helm chart
-   - `examples/auth-fastapi/` - Custom app that reads auth tokens
-   - `examples/wrap-existing-chart/` - Wrapping an existing Helm chart (most common for Helm)
-
-4. **Search and replace** `my-pack` with your pack name:
-   ```bash
-   # Preview changes
-   grep -r "my-pack" examples/vanilla-yaml/
-
-   # Replace (using your pack name)
-   find . -type f -name "*.yaml" -o -name "*.tpl" -o -name "*.txt" -o -name "Makefile" | \
-     xargs sed -i 's/my-pack/your-pack-name/g'
-   ```
-
-5. **Deploy locally** to test:
-   ```bash
-   # Vanilla YAML (simplest)
-   kubectl apply -f examples/vanilla-yaml/deployment.yaml \
-                 -f examples/vanilla-yaml/service.yaml
-   kubectl port-forward svc/my-pack 8080:80
-
-   # Or with Helm (fetch the nebari-app dependency first)
-   helm dependency build examples/basic-nginx/chart/
-   helm install test examples/basic-nginx/chart/
-   kubectl port-forward svc/test-my-pack 8080:80
-
-   # Open http://localhost:8080
-   ```
-
-## Repository Structure
-
-```
-software-pack-template/
-  .github/workflows/
-    build-images.yaml            # Build + publish images via reusable pack-build-image
-    lint.yaml                    # Manifest validation (all examples)
-    test.yaml                    # Integration tests on kind cluster
-    test-integration.yaml        # NebariApp integration tests (full stack)
-    release.yaml                 # Release chart via reusable pack-release workflow
-  examples/
-    vanilla-yaml/                # Example 1: Plain Kubernetes manifests
-      deployment.yaml            # nginx Deployment
-      service.yaml               # ClusterIP Service
-      nebariapp.yaml             # NebariApp CRD resource
-      README.md
-    kustomize-nginx/             # Example 2: Kustomize-based pack
-      base/
-        kustomization.yaml       # References base resources
-        deployment.yaml
-        service.yaml
-        nebariapp.yaml
-      overlays/
-        dev/                     # Dev overlay: dev hostname, no auth
-          kustomization.yaml
-          nebariapp-patch.yaml
-        production/              # Prod overlay: prod hostname, auth + groups
-          kustomization.yaml
-          nebariapp-patch.yaml
-      README.md
-    basic-nginx/                 # Example 3: Simplest Helm chart
-      chart/
-        Chart.yaml               # Has nebari-app as a dependency
-        Chart.lock
-        values.yaml              # NebariApp config under nebariapp:
-        templates/
-          _helpers.tpl           # Name, label, selector helpers
-          nebariapp.yaml         # Renders the NebariApp via nebari-app (conditional)
-          deployment.yaml        # Kubernetes Deployment
-          service.yaml           # ClusterIP Service
-          NOTES.txt              # Post-install instructions
-      README.md
-    auth-fastapi/                # Example 4: Custom app reading IdToken
-      app/
-        main.py                  # FastAPI reading IdToken cookie
-        requirements.txt
-        templates/index.html     # User info display
-      Dockerfile
-      chart/                     # Same structure as basic-nginx
-      README.md
-    wrap-existing-chart/         # Example 5: Wrapping podinfo via Helm
-      chart/
-        Chart.yaml               # Has podinfo and nebari-app as dependencies
-        Chart.lock
-        values.yaml              # Podinfo overrides + NebariApp config
-        templates/
-          _helpers.tpl
-          nebariapp.yaml         # Renders the NebariApp via nebari-app
-          NOTES.txt
-      README.md
-  dev/
-    Makefile                     # Local dev with full Nebari stack on kind
-    .cache/                      # (gitignored) Cloned nebari-operator scripts
-  docs/
-    nebariapp-crd-reference.md   # Full NebariApp field reference
-    auth-flow.md                 # Authentication flow details
-  .gitignore
-  .editorconfig
-  LICENSE                        # Apache 2.0
-  README.md                      # This file
+```bash
+ns=<namespace>
+kubectl -n "$ns" create secret generic cvat-postgres-secret \
+  --from-literal=username=cvat --from-literal=database=cvat \
+  --from-literal=password="$(openssl rand -hex 24)"
+kubectl -n "$ns" create secret generic cvat-redis-secret \
+  --from-literal=password="$(openssl rand -hex 24)"
+kubectl -n "$ns" create secret generic cvat-kvrocks-secret \
+  --from-literal=password="$(openssl rand -hex 24)"
 ```
 
-## The NebariApp CRD
+The chart does not generate them because Argo CD renders with `helm template`, where a generated password would change on every render. `cvat-oidc-client` comes from the nebari-operator. Postgres reads `cvat-postgres-secret` only on its first start; rotating it later means changing the role's password in Postgres too. Nothing backs these Secrets up: if `cvat-postgres-secret` is lost, create a new one and reset the role's password inside Postgres to match (Redis and Kvrocks read theirs at every start: a new Secret, then restart them and the backend).
 
-The **NebariApp** custom resource is the integration point between your pack and the
-Nebari platform. When you create a NebariApp, the
-[nebari-operator](https://github.com/nebari-dev/nebari-operator) watches for it and
-automatically configures routing, TLS, and authentication.
+If you use a connected file share, create its claim first: the backend pods stay `ContainerCreating` until it is bound.
 
-Here's a fully annotated example:
+## Installing
+
+### From a cluster's GitOps repository (Argo CD)
+
+Point an Application at a release tag (`nebari-cvat-pack-<version>`) or a commit SHA, `path: chart`, release name `cvat`. [`examples/argocd-application.yaml`](examples/argocd-application.yaml) is a complete one:
 
 ```yaml
-apiVersion: reconcilers.nebari.dev/v1
-kind: NebariApp
-metadata:
-  name: my-pack
 spec:
-  # The domain where your app will be accessible
-  hostname: my-pack.nebari.example.com
-
-  # The Kubernetes Service that should receive traffic
-  service:
-    name: my-pack           # Service name in the same namespace
-    port: 80                # Service port (1-65535)
-
-  # Optional: path-based routing rules
-  routing:
-    routes:
-      - pathPrefix: /       # Match all paths (default behavior)
-        pathType: PathPrefix # PathPrefix or Exact
-    tls:
-      enabled: true         # Auto-provision TLS certificate (default: true)
-
-  # Optional: OIDC authentication
-  auth:
-    enabled: true                   # Require login (default: false)
-    provider: keycloak              # keycloak or generic-oidc
-    provisionClient: true           # Auto-create Keycloak client (default: true)
-    # redirectURI: /oauth2/callback # OAuth callback path (default shown; rarely needs overriding)
-    scopes:                         # OIDC scopes to request
-      - openid
-      - profile
-      - email
-    groups:                         # Restrict to specific groups (optional)
-      - admin
-    enforceAtGateway: true          # Create SecurityPolicy at gateway (default: true)
-
-  # Which gateway to use: "public" (default) or "internal"
-  gateway: public
-```
-
-The NebariApp is just a Kubernetes resource. It can live in a plain YAML file, a
-Kustomize base, or a Helm template.
-
-With plain YAML or Kustomize, the NebariApp manifest is always present. When
-deploying standalone, simply skip that file or exclude it from your apply command.
-
-### NebariApp in Helm charts
-
-To render the NebariApp in a Helm chart with the official
-[`nebari-app` library chart](https://github.com/nebari-dev/nebari-operator/tree/main/charts/nebari-app):
-
-1. Add it as a dependency in `Chart.yaml`, then run `helm dependency build`:
-
-   ```yaml
-   dependencies:
-     - name: nebari-app
-       repository: oci://quay.io/nebari/charts
-       version: ">=0.1.1"
-   ```
-
-2. Set any NebariApp `spec` field under `nebariapp:` in `values.yaml`:
-
-   ```yaml
-   nebariapp:
-     enabled: false
-     hostname: '{{ fail "nebariapp.hostname is required when nebariapp.enabled is true" }}'
-     service:
-       name: '{{ include "my-pack.fullname" . | toJson }}'
-       port: '{{ .Values.service.port }}'
-   ```
-
-3. Render it in `templates/nebariapp.yaml`. The `if` makes the NebariApp optional,
-   so the chart works both standalone and on Nebari:
-
-   ```yaml
-   {{- if .Values.nebariapp.enabled }}
-   {{- include "nebari-app.nebariApp" (dict
-       "metadata" (dict
-         "name"      (include "my-pack.fullname" .)
-         "namespace" .Release.Namespace
-         "labels"    (include "my-pack.labels" . | fromYaml)
-       )
-       "spec"   (omit .Values.nebariapp "enabled")
-       "tplCtx" .
-   ) -}}
-   {{- end }}
-   ```
-
-When a `{{ ... }}` value renders a string, add `| toJson` at the end. It wraps the string in quotes so it's valid JSON:
-
-```yaml
-name: '{{ include "my-pack.fullname" . | toJson }}'   # works
-name: '{{ include "my-pack.fullname" . }}'            # fails to render
-```
-
-### Beyond the basics
-
-The fields shown above cover the common cases. The operator also supports several
-more specialized features. Each is documented in
-[docs/nebariapp-crd-reference.md](docs/nebariapp-crd-reference.md):
-
-- **`routing.publicRoutes`** - paths that bypass OIDC auth (e.g., `/healthz`,
-  webhooks, public APIs).
-- **`routing.annotations`** - extra annotations on the generated HTTPRoute, useful
-  for ArgoCD tracking or other tooling.
-- **`auth.forwardAccessToken`** - send the user's access token to your app as
-  `Authorization: Bearer <token>` so it can decode the JWT itself.
-- **`auth.denyRedirect`** - return 401 instead of redirecting to Keycloak when
-  matching headers are present. Most useful alongside `auth.spaClient` to avoid
-  PKCE races when an SPA fires several requests on page load.
-- **`auth.spaClient`** - provision a separate public Keycloak client for browser-
-  based PKCE flows (React + `keycloak-js`, etc.).
-- **`auth.deviceFlowClient`** - provision a public client for the OAuth2 Device
-  Authorization Grant (CLIs and native apps).
-- **`auth.keycloakConfig`** - declaratively manage Keycloak realm groups and
-  client-level protocol mappers from the NebariApp.
-- **`auth.tokenExchange`** - opt this app into RFC 8693 token exchange so other
-  NebariApp clients can mint tokens for its audience.
-- **`landingPage`** - register the app on the Nebari landing page with an icon,
-  category, priority, and optional health check.
-- **`serviceAccountName`** - which ServiceAccount the operator should grant access
-  to the OIDC client Secret.
-- **`service.namespace`** - point the NebariApp at a Service in a different
-  namespace.
-
-For the complete field reference, see [docs/nebariapp-crd-reference.md](docs/nebariapp-crd-reference.md).
-
-## Example 1: Vanilla YAML (Plain Manifests)
-
-The simplest possible pack. Plain Kubernetes manifests with no tooling
-dependencies beyond `kubectl`.
-
-**What it demonstrates:**
-- Lowest barrier to entry
-- NebariApp as a plain YAML file alongside Deployment and Service
-- No templating or tooling required
-
-```bash
-# Deploy standalone (skip the NebariApp)
-kubectl apply -f examples/vanilla-yaml/deployment.yaml \
-              -f examples/vanilla-yaml/service.yaml
-kubectl port-forward svc/my-pack 8080:80
-# Open http://localhost:8080
-
-# Deploy on Nebari (edit nebariapp.yaml hostname first)
-kubectl apply -f examples/vanilla-yaml/
-```
-
-See [examples/vanilla-yaml/README.md](examples/vanilla-yaml/README.md) for the full walkthrough.
-
-## Example 2: Kustomize (Nginx)
-
-Uses [Kustomize](https://kustomize.io/) overlays to manage environment-specific
-NebariApp configuration. Same nginx app as the vanilla example, but with
-structured per-environment patches.
-
-**What it demonstrates:**
-- Kustomize base with overlays for dev and production
-- Patching hostname and auth settings per environment
-- No Helm dependency
-
-```bash
-# Preview the dev overlay
-kubectl kustomize examples/kustomize-nginx/overlays/dev/
-
-# Deploy the dev overlay on Nebari
-kubectl apply -k examples/kustomize-nginx/overlays/dev/
-
-# Deploy the production overlay (auth enabled, group-restricted)
-kubectl apply -k examples/kustomize-nginx/overlays/production/
-```
-
-See [examples/kustomize-nginx/README.md](examples/kustomize-nginx/README.md) for the full walkthrough.
-
-## Example 3: Helm - Basic Pack (Nginx)
-
-The simplest possible Helm-based pack. Deploys a stock nginx container with
-optional Nebari integration via the `nebari-app` library chart.
-
-**What it demonstrates:**
-- Minimum viable Helm chart structure
-- Conditional NebariApp template (`nebariapp.enabled` toggle)
-- Toggling between standalone and Nebari modes
-
-```bash
-# Fetch the nebari-app dependency
-helm dependency build examples/basic-nginx/chart/
-
-# Deploy standalone
-helm install test-basic examples/basic-nginx/chart/
-kubectl port-forward svc/test-basic-my-pack 8080:80
-# Open http://localhost:8080
-
-# Deploy on Nebari
-helm install my-pack examples/basic-nginx/chart/ \
-  --set nebariapp.enabled=true \
-  --set nebariapp.hostname=my-pack.nebari.example.com
-
-# Deploy on Nebari with auth
-helm install my-pack examples/basic-nginx/chart/ \
-  --set nebariapp.enabled=true \
-  --set nebariapp.hostname=my-pack.nebari.example.com \
-  --set nebariapp.auth.enabled=true
-```
-
-See [examples/basic-nginx/README.md](examples/basic-nginx/README.md) for the full walkthrough.
-
-## Example 4: Helm - Auth-Aware Pack (FastAPI)
-
-A custom Python app that reads the IdToken cookie set by Envoy Gateway after
-Keycloak authentication. Shows how to consume authenticated user identity.
-
-**What it demonstrates:**
-- Building a custom container image
-- Reading the IdToken cookie to get user claims
-- Rendering user info (username, email, groups)
-
-The key code in `app/main.py`:
-
-```python
-def get_id_token(request: Request) -> str | None:
-    """Extract IdToken from Envoy Gateway's OIDC filter cookies.
-
-    Envoy Gateway sets a cookie named IdToken-<suffix> where <suffix>
-    is an 8-char hex string derived from the SecurityPolicy UID.
-    """
-    for name, value in request.cookies.items():
-        if name.startswith("IdToken-"):
-            return value
-    return None
-```
-
-```bash
-# Run locally (shows "Not Authenticated" - no IdToken cookie without Envoy Gateway)
-docker run -p 8000:8000 ghcr.io/nebari-dev/software-pack-template/auth-fastapi-example:latest
-
-# Deploy on Nebari with auth
-helm dependency build examples/auth-fastapi/chart/
-helm install my-pack examples/auth-fastapi/chart/ \
-  --set nebariapp.enabled=true \
-  --set nebariapp.hostname=my-pack.nebari.example.com
-```
-
-See [examples/auth-fastapi/README.md](examples/auth-fastapi/README.md) for the full walkthrough.
-
-## Example 5: Helm - Wrapping an Existing Chart (Podinfo)
-
-**This is the most realistic Helm use case.** Most Helm-based packs wrap
-existing software - you don't write your own Deployment or Service. You add
-the upstream chart as a dependency and point the NebariApp at its service.
-
-**What it demonstrates:**
-- Chart.yaml dependency on an existing chart
-- Overriding upstream values
-- NebariApp pointing to the upstream service
-- No custom Deployment or Service templates needed
-
-```yaml
-# Chart.yaml - add the upstream chart next to nebari-app
-dependencies:
-  - name: nebari-app
-    repository: oci://quay.io/nebari/charts
-    version: ">=0.1.1"
-  - name: podinfo
-    version: 6.10.1
-    repository: oci://ghcr.io/stefanprodan/charts
-```
-
-The NebariApp points to podinfo's service from `values.yaml`:
-
-```yaml
-nebariapp:
-  service:
-    name: '{{ printf "%s-podinfo" .Release.Name | toJson }}'   # Upstream service
-    port: 9898
-```
-
-**You don't rewrite the app. You just connect it to Nebari.**
-
-```bash
-# Build dependencies
-helm dependency update examples/wrap-existing-chart/chart/
-
-# Deploy standalone
-helm install test-wrap examples/wrap-existing-chart/chart/
-kubectl port-forward svc/test-wrap-podinfo 9898:9898
-
-# Deploy on Nebari
-helm install my-pack examples/wrap-existing-chart/chart/ \
-  --set nebariapp.enabled=true \
-  --set nebariapp.hostname=my-pack.nebari.example.com
-```
-
-See [examples/wrap-existing-chart/README.md](examples/wrap-existing-chart/README.md) for the full walkthrough.
-
-## How Authentication Works
-
-When a NebariApp has `auth.enabled: true`, the nebari-operator creates an Envoy
-Gateway SecurityPolicy that handles the full OIDC flow:
-
-```
-1. User visits my-pack.nebari.example.com
-2. Envoy Gateway checks for a valid session cookie
-   - No cookie? Redirect to Keycloak login page
-3. User authenticates with Keycloak
-4. Keycloak redirects back with an authorization code
-5. Envoy Gateway exchanges the code for tokens
-6. Envoy Gateway sets cookies:
-   - IdToken-<suffix>     (JWT with user claims)
-   - AccessToken-<suffix>
-   - RefreshToken-<suffix>
-   (<suffix> is an 8-char, lower-case hex derived from the SecurityPolicy UID via FNV-32a)
-7. Request (now with cookies) is forwarded to your app
-```
-
-**What the operator automates:**
-- Creates a Keycloak OIDC client (when `provisionClient: true`)
-- Stores client credentials in a Kubernetes Secret
-- Creates an Envoy Gateway SecurityPolicy with the OIDC configuration
-- Creates an HTTPRoute directing traffic to your service
-- Provisions a TLS certificate via cert-manager
-
-**What your app can do:**
-- Read the `IdToken-*` cookies to get the JWT (see Example 4)
-- Decode the JWT payload to extract claims: `preferred_username`, `email`, `groups`
-- The JWT signature is already verified by Envoy Gateway - you only need to base64-decode the payload
-
-**If your app handles OAuth natively** (like Grafana), set `enforceAtGateway: false`.
-The operator will still provision the OIDC client and store credentials in a Secret,
-but won't create a SecurityPolicy. Your app reads the credentials from the Secret
-and handles the OAuth flow itself.
-
-For more details, see [docs/auth-flow.md](docs/auth-flow.md).
-
-## Local Development
-
-The `dev/` directory provides a Makefile for local development with
-[kind](https://kind.sigs.k8s.io/). Running any `up-*` target automatically
-creates a kind cluster with the full Nebari infrastructure stack - MetalLB,
-Envoy Gateway, cert-manager, Keycloak, and the nebari-operator - so every
-example deploys with NebariApp enabled, routing, TLS, and authentication
-working just like a real Nebari cluster.
-
-The first `make up-*` run takes ~5-10 minutes (cluster and infrastructure
-setup). Subsequent runs reuse the existing cluster and are fast.
-
-```bash
-cd dev
-
-# Deploy vanilla YAML example
-make up-vanilla
-
-# Deploy kustomize example (dev overlay)
-make up-kustomize
-
-# Deploy Helm nginx example
-make up-basic
-
-# Deploy podinfo Helm example
-make up-podinfo
-
-# Deploy FastAPI Helm example (auth enabled, uses pre-built GHCR image)
-make up-fastapi
-
-# Update /etc/hosts with NebariApp hostnames
-make update-hosts
-
-# Delete the kind cluster
-make down
-```
-
-Each `up-*` target deploys with NebariApp enabled at `https://my-pack.nebari.local`,
-waits for the NebariApp Ready condition, and updates `/etc/hosts` so you can access
-the app in your browser.
-
-### What's not included
-
-The local dev environment does not include ArgoCD. If you need to develop or
-test the ArgoCD Application that wraps your software pack, you'll need to set
-that up separately. In the future, Nebari will support pointing at a local Git
-repo (and creating a temporary one if none is provided) so ArgoCD-based
-workflows can be tested locally without an external repository.
-
-## CI/CD Pipeline
-
-### Lint (`lint.yaml`)
-
-Runs on every push and PR. Validates all examples:
-
-- `kubectl apply --dry-run=client` for the vanilla YAML example
-- `kubectl kustomize` for each Kustomize overlay
-- `helm lint` and `helm template` for each Helm chart (both NebariApp enabled and disabled)
-
-### Build Images (`build-images.yaml`)
-
-Calls the shared reusable workflow
-`nebari-dev/.github/.github/workflows/pack-build-image.yaml@v1` to build and
-publish the auth-fastapi example image to GHCR
-(`ghcr.io/nebari-dev/software-pack-template/auth-fastapi-example`) and quay.io,
-tagged `sha-<short>` and `latest`. Runs on pushes to main that modify the
-example's `app/`, `Dockerfile`, or its chart `Chart.yaml` (so the release commit
-produces the sha-pinned image the release workflow references), on pull requests
-(build only, no push), and on manual dispatch.
-
-> **Manual prerequisite (official packs).** The shared workflow does **not**
-> create Quay repositories. Before the first push, a maintainer must create the
-> image's Quay repository under the `nebari` org and grant the CI robot account
-> write access (make it public if the pack is public). For this example that is
-> `quay.io/nebari/software-pack-template-auth-fastapi-example`; in general it is
-> `quay.io/nebari/<repo-name>-<image>`. GHCR repositories are created
-> automatically on first push, so only Quay needs this step. The `QUAY_TOKEN`,
-> `QUAY_USERNAME`, and `NEBARI_HELM_REPO_TOKEN` secrets are provided
-> organizationally to public nebari-dev repos.
-
-### Test (`test.yaml`)
-
-Runs on every push and PR. Standalone integration tests on a kind cluster:
-
-- Creates a kind cluster
-- Deploys each example with `nebariapp.enabled=false` (no operator required)
-- Waits for pods and runs HTTP health checks via port-forward
-- Validates that each example works as a standalone Kubernetes deployment
-
-### Integration Test (`test-integration.yaml`)
-
-Runs on pushes to main and PRs that modify `examples/`, `dev/`, or the workflow
-file. Tests each example with `nebariapp.enabled=true` on a full Nebari
-infrastructure stack:
-
-- Creates a kind cluster with MetalLB, Envoy Gateway, cert-manager, and Keycloak
-- Installs the nebari-operator from a pinned release (currently `v0.1.0-alpha.19`)
-- Deploys each example with NebariApp enabled and a `*.nebari.local` hostname
-- Verifies NebariApp reaches `Ready` condition (HTTPRoute created, TLS configured)
-- For auth-enabled examples (kustomize production, auth-fastapi), verifies
-  SecurityPolicy is created
-
-This catches bugs in NebariApp configuration, operator compatibility, and routing
-setup that the standalone test cannot detect.
-
-### Release (`release.yaml`)
-
-Calls the shared reusable workflow
-`nebari-dev/.github/.github/workflows/pack-release.yaml@v1` when the auth-fastapi
-example's `Chart.yaml` version changes on main. The reusable workflow pins the
-chart's image tag to the release commit's sha, packages the chart, creates a
-GitHub Release, and opens a PR in `nebari-dev/helm-repository` (which publishes
-to `quay.io/nebari/charts`).
-
-This flow works only for official packs in the nebari-dev org: it relies on the
-org's `NEBARI_HELM_REPO_TOKEN` secret and the central `nebari-dev/helm-repository`.
-Forks outside the org must supply their own publishing infrastructure.
-
-## Deploying to a Nebari Cluster
-
-### Option A: ArgoCD Application (recommended)
-
-ArgoCD supports all three deployment methods. Set the `source` section based on
-your pack type:
-
-**ArgoCD with Helm:**
-
-```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: my-pack
-  namespace: argocd
-spec:
-  project: default
+  # The project nebari-infrastructure-core makes for apps; its default project allows no source repositories.
+  project: nebari-apps
   source:
-    repoURL: https://github.com/YOUR-ORG/YOUR-REPO.git
-    targetRevision: main
-    path: examples/basic-nginx/chart    # or your chart path
+    repoURL: https://github.com/nebari-dev/cvat-pack.git
+    targetRevision: nebari-cvat-pack-0.1.0-alpha.1
+    path: chart
     helm:
+      releaseName: cvat
       valuesObject:
-        nebariapp:
-          enabled: true
-          hostname: my-pack.nebari.example.com
-          auth:
-            enabled: true
-  destination:
-    server: https://kubernetes.default.svc
-    namespace: my-pack
-  syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
-    syncOptions:
-      - CreateNamespace=true
+        hostname: cvat.example.com
+        global:
+          login:
+            groups: ["/team-a"]
+            adminGroups: ["/team-a-cvat-admins"]
+            organization: {slug: team-a, name: Team A}
+            keycloak:
+              url: https://keycloak.example.com
 ```
 
-**ArgoCD with Kustomize:**
+Keep from the example:
+
+- `argocd.argoproj.io/compare-options: ServerSideDiff=true`. Without it, `ServerSideApply=true` reports the fields the API server defaults into the `cvat-backend` HTTPRoute as drift; the Application stays OutOfSync and every sync reruns the migration Job.
+- `ServerSideApply=true`, `SkipDryRunOnMissingResource=true` and `RespectIgnoreDifferences=true`, and the `ignoreDifferences` on the StatefulSets' `volumeClaimTemplates` and the data claim's `volumeName`.
+
+The migration Job (`cvat-backend-initializer-r1`) is an Argo CD Sync hook, recreated on every sync; migrations are idempotent. On a first install the backend pods may restart until it has finished.
+
+### From the Helm repository
+
+Each release is also published to `oci://quay.io/nebari/charts/nebari-cvat-pack` (signed; see [SECURITY.md](SECURITY.md#verifying-releases)). In an Application:
 
 ```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: my-pack
-  namespace: argocd
 spec:
-  project: default
   source:
-    repoURL: https://github.com/YOUR-ORG/YOUR-REPO.git
-    targetRevision: main
-    path: examples/kustomize-nginx/overlays/production
-    # ArgoCD auto-detects kustomization.yaml
-  destination:
-    server: https://kubernetes.default.svc
-    namespace: my-pack
-  syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
-    syncOptions:
-      - CreateNamespace=true
+    repoURL: quay.io/nebari/charts
+    chart: nebari-cvat-pack
+    targetRevision: 0.1.0-alpha.1
+    helm:
+      releaseName: cvat
 ```
 
-**ArgoCD with plain YAML (directory):**
+On Argo CD older than 3.1, also register the registry as a Helm OCI repository (a Secret labelled `argocd.argoproj.io/secret-type: repository` with `type: helm`, `enableOCI: "true"`, `url: quay.io/nebari/charts`). The same versions are in the Nebari Helm repository, `repoURL: https://raw.githubusercontent.com/nebari-dev/helm-repository/gh-pages/`, which needs no such Secret.
 
-```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: my-pack
-  namespace: argocd
-spec:
-  project: default
-  source:
-    repoURL: https://github.com/YOUR-ORG/YOUR-REPO.git
-    targetRevision: main
-    path: examples/vanilla-yaml
-    directory:
-      recurse: false
-  destination:
-    server: https://kubernetes.default.svc
-    namespace: my-pack
-  syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
-    syncOptions:
-      - CreateNamespace=true
-```
+Or with Helm: `helm install cvat oci://quay.io/nebari/charts/nebari-cvat-pack --version 0.1.0-alpha.1 -n <namespace> -f values.yaml`.
 
-### Option B: kubectl apply (plain YAML)
+## Values
 
-```bash
-# Edit nebariapp.yaml with your hostname first
-kubectl apply -f examples/vanilla-yaml/ \
-  --namespace my-pack
-```
+Required: `hostname`, `global.login.keycloak.url`, and `global.login.groups` (or `global.login.acknowledgeAllUsers: true`). The upstream CVAT chart's values sit under `cvat:`, so its own `cvat:` block is `cvat.cvat` here. [`chart/values.yaml`](chart/values.yaml) documents every default; [`examples/nebari-values.yaml`](examples/nebari-values.yaml) is a complete cluster example.
 
-### Option C: kubectl apply -k (Kustomize)
+| Value | Default | What it does |
+| --- | --- | --- |
+| `hostname` | required | CVAT's public hostname |
+| `global.login.keycloak.url` | required | Keycloak's public https URL: sign-in and sign-out pages, and the tokens' issuer |
+| `global.login.keycloak.internalURL` | Nebari's Keycloak Service | Keycloak from inside the cluster, for tokens and the realm's keys; empty uses `url` |
+| `global.login.keycloak.realm` | `nebari` | The realm |
+| `global.login.groups` | `[]` | Groups admitted (full paths), at the gateway, in CVAT and for the landing card |
+| `global.login.acknowledgeAllUsers` | `false` | Required to render with no groups, which admits every user of the realm |
+| `global.login.adminGroups` | `[]` | Groups whose members are CVAT admins |
+| `global.login.organization.slug`, `.name`, `.role` | `""`, the slug, `maintainer` | The organization every user joins, and the role they join with |
+| `landingPage` | enabled, "CVAT", Data Science | The NebariApp's `landingPage`, as is |
+| `gateway.name`, `gateway.namespace` | `nebari-gateway`, `envoy-gateway-system` | The gateway whose pods the NetworkPolicies admit |
+| `apiClients` | `[]` | NetworkPolicy `from` entries admitted to the backend API (8080) |
+| `frontendClients` | `[]` | NetworkPolicy `from` entries admitted to the UI (8000), such as the landing page's health check |
+| `global.login.apiPassword.enabled` | `false` | Serve the [API password](#api-password) page |
+| `serviceAccount.create`, `.annotations` | `true`, `{}` | Create the two ServiceAccounts, neither mounting a token: the backend's (`cvat.cvat.backend.serviceAccount.name`, default `cvat`; `.annotations` go here) and the one the frontend, OPA, Kvrocks and Postgres share (`cvat.cvat.serviceAccountName`, default `cvat-services`) |
+| `postgres.enabled` | `true` | Postgres on the official image; `false` to use your own (`cvat.postgresql.external`) |
+| `postgres.storageClassName`, `.size`, `.resources` | cluster default, `5Gi` | Postgres's volume and sizing |
+| `postgres.nodeSelector`, `.tolerations` | `cvat.cvat.nodeSelector`, `[]` | Postgres's placement |
+| `cvat.cvat.nodeSelector` | `kubernetes.io/arch: amd64` | Every CVAT pod's node selector (the patch); maps merge, so yours is added to it |
+| `cvat.cvat.{backend,frontend,opa,kvrocks}.tolerations` | `[]` | Tolerations, per component (upstream values) |
+| `cvat.redis.master.nodeSelector`, `.tolerations` | `kubernetes.io/arch: amd64`, `[]` | Redis's placement (the Bitnami subchart's own values) |
+| `cvat.cvat.backend.defaultStorage` | `20Gi`, `ReadWriteOnce`, cluster default class | CVAT's data volume (`storageClassName` to set the class) |
+| `cvat.cvat.kvrocks.defaultStorage`, `cvat.redis.master.persistence` | `5Gi`, `2Gi` | The cache and queue volumes (`storageClassName`, `storageClass`) |
+| `cvat.cvat.backend.additionalVolumes`, `additionalVolumeMounts` | the login module | Where a connected file share goes ([Connected file share](#connected-file-share)) |
+| `cvat.cvat.backend.extensionEnv` | the login module's settings | A map: entries you add merge with the chart's |
+| `cvat.cvat.containerSecurityContext` | no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp | Added to every CVAT container's `securityContext` (the hardening patch) |
+| `cvat.cvat.backend.permissionFix.resources`, `.securityContext` | `10m`/`16Mi`, limit `64Mi`; root with `DAC_OVERRIDE` and `FOWNER` only | The backend's permission-fix init container (the hardening patch; upstream gives it the server's resources) |
+| `cvat.cvat.backend.tag`, `cvat.cvat.frontend.tag`, `cvat.cvat.opa.tag`, `cvat.cvat.kvrocks.tag`, `cvat.cvat.backend.permissionFix.tag`, `cvat.redis.image.digest`, `postgres.image` | pinned by digest | Image pins, all from Docker Hub |
+| `cvat.cvat.backend.server.resources`, `.worker.<queue>.resources`, `.initializer.resources`, `cvat.cvat.{frontend,opa,kvrocks}.resources`, `cvat.redis.master.resources` | sized for one team | Requests and limits |
 
-```bash
-kubectl apply -k examples/kustomize-nginx/overlays/production/ \
-  --namespace my-pack
-```
+With the defaults, one instance requests 0.83 vCPU and 4.4 GiB of memory, with memory limits adding up to 25.3 GiB (no container has a CPU limit). While the migration Job runs (each sync), add 0.1 vCPU, 0.5 GiB and 2 GiB of limits. These are what the scheduler and a namespace quota count: an init container counts only when it asks for more than its pod's containers, and the permission fix asks for less.
 
-### Option D: Helm install
+The chart turns off the CVAT chart's Ingress and Traefik (the render fails if they are on), Nuclio, analytics (ClickHouse, Grafana, Vector; its Grafana ships anonymous admin) and its bundled Postgres.
 
-```bash
-helm dependency build ./chart/
-helm install my-pack ./chart/ \
-  --namespace my-pack \
-  --create-namespace \
-  --set nebariapp.enabled=true \
-  --set nebariapp.hostname=my-pack.nebari.example.com \
-  --set nebariapp.auth.enabled=true
-```
+## Checks after a sync
 
-### Verifying the deployment
+| Check | How | Expect |
+| --- | --- | --- |
+| Argo CD | the Application | Synced and Healthy; no sync starts on a commit that does not touch it |
+| Pods and storage | `kubectl -n <ns> get pods,pvc -o wide` | every CVAT pod Running on the intended nodes; the claims Bound |
+| Route | `kubectl -n <ns> get httproute cvat-backend -o yaml` | Accepted on `tls-cvat-<ns>` |
+| Login | a member of an admitted group opens the hostname in a private window | Keycloak, then CVAT signed in, a member of the organization (`/api/users/self`) |
+| Gating | a user outside the groups | 403 from the gateway; no CVAT user created |
+| Forged token in-cluster | from a pod admitted to 8080, a self-signed or `alg=none` JWT to `cvat-backend-service:8080` | 401 |
+| Session cookie alone | from that pod, `curl -b sessionid=<a browser session's cookie> http://cvat-backend-service:8080/api/users/self` | 401, and the browser's next request signs in again |
+| Registration | `POST /api/auth/register` | 403 |
+| NetworkPolicy | from a pod not admitted, `curl cvat-backend-service.<ns>:8080` | timeout |
+| Share | `kubectl -n <ns> exec deploy/cvat-backend-server -c cvat-backend -- ls /home/django/share/<folder>` | the share's top level; `touch` there fails with "Read-only file system" |
+| A task | create a task from the share, annotate, export, download | the export downloads whole, also when it takes more than 15 s |
+| Landing card | the landing page, as a member | the CVAT card shows a status |
 
-```bash
-# Check the NebariApp status
-kubectl get nebariapp -n my-pack
+## Backups
 
-# Check conditions (should all be True when ready)
-kubectl describe nebariapp my-pack -n my-pack
+CVAT keeps its state on four claims: `data-cvat-postgres-0` (every annotation, users, organizations), `cvat-backend-data` (uploads, copied media, exports, backups), Redis (queues) and Kvrocks (caches). Snapshot them with your platform's volume backups; the first two matter most. Postgres keeps data and WAL on one volume, so a crash-consistent snapshot recovers as after a power cut. Test a restore of `data-cvat-postgres-0` before users rely on CVAT. `cvat-backend-data` carries `helm.sh/resource-policy: keep`, and the StatefulSets' claims outlive them, so removing the release or the Application leaves all four. The Secrets from [Before the first sync](#before-the-first-sync) are not in any of them.
 
-# Expected conditions:
-#   RoutingReady: True    - HTTPRoute created
-#   TLSReady: True        - Certificate provisioned
-#   AuthReady: True       - SecurityPolicy created (if auth enabled)
-#   Ready: True           - All components ready
-```
+## Upgrading CVAT
 
-## Customizing for Your Own Application
+1. `make -C dev vendor CVAT_VERSION=v<X>`: re-vendors `chart/charts/cvat` from that tag with its dependencies, re-applies `patches/`, and sets `appVersion` and the `cvat` dependency's version in `chart/Chart.yaml`. If a patch no longer applies, regenerate it against the new chart with the patches before it applied: copy the patched `templates` to `a/templates` and `b/templates`, make the change in `b/`, and `diff -ruN a b > patches/<name>.patch`; then run the target again.
+2. Update the image pins in `chart/values.yaml`: `cvat/server` and `cvat/ui` (tag and digest, e.g. from `crane digest cvat/server:v<X>`) and any image the new chart bumps (OPA, Kvrocks, Redis). Check the new digests pull through the cluster's egress.
+3. Set the tests' run lines (`# Run:` in `tests/*.py`) to the new image's Django, PyJWT and Django REST framework versions (`cvat/requirements/base.txt` at the tag), and run `make -C dev test`. The login module relies on PyJWT's key-set cache and refetch cooldown, on `/api/auth/register` being CVAT's only registration path, and on the names it imports from CVAT (`cvat.settings.production`, `cvat.urls`, `cvat.apps.organizations.models`, `IAM_ADMIN_ROLE`, `IAM_DEFAULT_ROLE`).
+4. Check that the share still works the same way: the share root (`SHARE_ROOT` in `cvat/settings/base.py`), `permissionFix` in the chart's `_helpers.tpl`, and `serviceAccount.name` on every backend workload. If a new image changes its user, check its containers still start with every capability dropped.
+5. `make -C dev all`, render a cluster's values before and after and diff them, and read CVAT's release notes for settings changes: `nebari_cvat.settings` imports CVAT's production settings and adds to them.
+6. Bump the chart's `version` ([Releasing](#releasing)). Upgrade a test cluster first.
 
-### Search and replace
+Renovate does not track these pins (the chart is vendored, and its `image` and `tag` values are not a shape Renovate reads), so upgrades and CVE fixes are by hand.
 
-| Token | Replace with | Where |
-|-------|-------------|-------|
-| `my-pack` | Your pack name (lowercase, hyphenated) | All YAML files, chart files, Makefile |
-| `OWNER/REPO` or `YOUR-ORG/YOUR-REPO` | Your GitHub org/repo | Workflows, README |
+## Changing the login module
 
-The placeholder `my-pack` is valid YAML/Helm syntax, so linting passes on the
-template repo as-is.
+The login module's ConfigMap is outside the CVAT chart, so a change to it alone does not roll the backend. The backend pods carry the module's hash as an annotation (`cvat.cvat.backend.annotations` in `chart/values.yaml`). After changing a file in `chart/files/nebari_cvat/`, run `make -C dev test`, then put the first 16 hex characters of `cat chart/files/nebari_cvat/*.py | shasum -a 256` there (`tests/test_module_hash.py` prints the value and fails while it is stale). The sync then restarts the server and the workers with the new module.
 
-### Replacing the container image
+## Releasing
 
-In `values.yaml` (Helm) or directly in `deployment.yaml` (vanilla/Kustomize):
+Bump `version` in `chart/Chart.yaml` and merge to `main`. The release workflow ([`.github/workflows/release.yaml`](.github/workflows/release.yaml), the shared [pack-release workflow](https://github.com/nebari-dev/.github/blob/main/.github/workflows/pack-release.yaml)) tags `nebari-cvat-pack-<version>`, creates a GitHub Release with the packaged chart, and opens a PR against [nebari-dev/helm-repository](https://github.com/nebari-dev/helm-repository), which publishes to `quay.io/nebari/charts` once merged. Versions follow [EffVer](https://jacobtomlinson.dev/effver/): before 1.0, a change that needs work from consumers bumps the middle number, a drop-in change the last.
 
-```yaml
-# Helm values.yaml
-image:
-  repository: your-registry/your-image
-  tag: "1.0.0"
-```
+## Development
 
-```yaml
-# Plain YAML or Kustomize deployment.yaml
-containers:
-  - name: your-app
-    image: your-registry/your-image:1.0.0
-```
+`make -C dev all` runs what CI runs ([`lint.yaml`](.github/workflows/lint.yaml), [`test.yaml`](.github/workflows/test.yaml)); it needs Helm, yq v4, kubeconform and uv.
 
-### Adding resources
+- `lint`: `helm lint` with the example values and with the minimal ones.
+- `template`: renders both and checks them (images pinned by digest, the node selector on every pod, the login module, account and read-only share on every backend workload, one group list at the gateway and in CVAT, no pod on the namespace's default account, the hardened security context on every CVAT container, the permission fix's own resources, the API password page off), then makes each render guard fail with its message.
+- `kubeconform`: both renders, `-strict`, against Kubernetes 1.34.0 schemas and the CRD schemas in `dev/schemas` (nebari-operator v0.2.0, Envoy Gateway v1.9.4 and its Gateway API CRDs; `make -C dev schemas` regenerates them).
+- `test`: the login module's tests, each by its own `# Run:` line: `test_verify.py` (forged, expired, wrong-client, ID and refresh tokens, `alg=none`, algorithm confusion, rotated keys), `test_middleware.py` (sessions, the group gate, the admin sync, the register block), `test_api_password.py` (the API password page, with real CSRF checks), `test_settings.py` (the settings overlay), `test_module_hash.py` (the hash in `chart/values.yaml`).
 
-Common additions:
+CI also packages the chart the way the release does, and re-vendors CVAT from `appVersion` to check that `chart/charts/cvat` is upstream plus `patches/`.
 
-- **ConfigMap** - Configuration files mounted into pods
-- **Secret** - Credentials (in Helm, use `lookup()` for ArgoCD safety)
-- **PersistentVolumeClaim** - Persistent storage
-- **ServiceAccount** - Pod identity for RBAC
+## Security
 
-For Helm charts, add these to `templates/`. For Kustomize, add them to `base/`
-and reference them in `kustomization.yaml`. For vanilla YAML, add them as
-additional files.
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes.
 
-### Multiple routes
+- CVAT trusts only a token it has verified itself, against the realm's keys, for this instance's client. The gateway's group rule is the first gate, not the only one.
+- Within the cluster, only the gateway, OPA and `apiClients` reach the backend's port; a catch-all policy denies every other ingress to CVAT's pods.
+- The Secrets are created in the namespace, never in Git or in values; the chart reads them by name.
+- No pod runs on the namespace's `default` ServiceAccount, and none mounts a Kubernetes API token: the backend has `cvat`, the frontend, OPA, Kvrocks and Postgres share `cvat-services`, and Redis has its own.
+- Every container runs as non-root with no privilege escalation, all capabilities dropped and the `RuntimeDefault` seccomp profile, except the backend's permission-fix init container: it runs as root, with only `DAC_OVERRIDE` and `FOWNER`, to open the data volume to CVAT's user. That container is why the namespace needs Pod Security `baseline`.
+- Every image is pinned by digest. Analytics stays off: its Grafana ships anonymous admin.
+- CVAT's user is the token's `preferred_username`, and its e-mail is copied without checking `email_verified`. Keep the realm's "Edit username" off (Keycloak's default), or a user could rename themselves into another account.
+- Leaving an admitted group closes the browser path within minutes, but not an API password, REST token or CVAT access token used in-cluster: deactivate the account ([API password](#api-password)).
 
-If your app serves multiple paths:
+## Limitations
 
-```yaml
-# In the NebariApp spec (any deployment method)
-routing:
-  routes:
-    - pathPrefix: /api
-      pathType: PathPrefix
-    - pathPrefix: /dashboard
-      pathType: PathPrefix
-```
-
-### Restricting access to specific groups
-
-```yaml
-# In the NebariApp spec (any deployment method)
-auth:
-  enabled: true
-  groups:
-    - admin
-    - data-science-team
-```
-
-## Troubleshooting
-
-### NebariApp shows `NamespaceNotOptedIn`
-
-The namespace needs the label that opts it in for nebari-operator processing:
-
-```bash
-kubectl label namespace my-pack nebari.dev/managed=true
-```
-
-### NebariApp shows `ServiceNotFound`
-
-The NebariApp's `spec.service.name` doesn't match any Service in the namespace.
-Check the service name:
-
-```bash
-kubectl get svc -n my-pack
-```
-
-For Helm-based wrapped charts, the service name follows the upstream chart's
-naming convention (usually `<release>-<chart-name>`).
-
-### Auth not working / no redirect to Keycloak
-
-1. Check that `auth.enabled` is `true` in the NebariApp spec
-2. Check that the nebari-operator is running:
-   ```bash
-   kubectl get pods -n nebari-system -l app=nebari-operator
-   ```
-3. Check the NebariApp conditions:
-   ```bash
-   kubectl describe nebariapp my-pack -n my-pack
-   ```
-   Look for `AuthReady` condition.
-
-### TLS certificate not provisioning
-
-1. Check cert-manager is running:
-   ```bash
-   kubectl get pods -n cert-manager
-   ```
-2. Check the Certificate resource:
-   ```bash
-   kubectl get certificate -n my-pack
-   kubectl describe certificate my-pack-tls -n my-pack
-   ```
-
-### No IdToken cookie in the app
-
-1. Ensure you're accessing through the configured hostname (not via port-forward)
-2. Check that the SecurityPolicy was created:
-   ```bash
-   kubectl get securitypolicy -n my-pack
-   ```
-3. Check Envoy Gateway logs:
-   ```bash
-   kubectl logs -n envoy-gateway-system -l app=envoy-gateway
-   ```
-
-### `missing in charts/ directory: nebari-app`
-
-The Helm examples depend on the `nebari-app` chart. Fetch it before installing:
-
-```bash
-helm dependency build examples/basic-nginx/chart/
-```
-
-### `helm dependency update` fails
-
-The dependencies are pulled from OCI registries, so ensure Helm 3.8+ is installed:
-
-```bash
-helm version
-helm dependency update examples/wrap-existing-chart/chart/
-```
-
-## Documentation Portal
-
-Pack docs are served at `packs.nebari.dev/<repo-short-name>/`. The portal routes each
-pack's docs site transparently via a Cloudflare edge Worker so users see a single
-unified domain, while each pack deploys and previews independently.
-
-### Opting in
-
-1. **Add `docs_site: true` to `pack-metadata.yaml`:**
-
-   ```yaml
-   docs_site: true
-   links:
-     docs: https://packs.nebari.dev/<your-repo-name>/
-   ```
-
-2. **Copy `.github/workflows/docs.yml` and `.github/workflows/docs-preview-cleanup.yml`
-   from this repo** into your pack repo and update these values:
-
-   | Variable | In | Set to |
-   |----------|----|--------|
-   | `PACK_SLUG` (env) | `docs.yml` | your repo's short name (the segment after `nebari-dev/`) |
-   | `--project-name=...` in the `wrangler` command | `docs.yml` | the matching Cloudflare Pages project name |
-   | `CF_PROJECT` (env) | `docs-preview-cleanup.yml` | the same Cloudflare Pages project name |
-
-   For most packs, `PACK_SLUG` and the project name are the same (e.g., `llm-serving-pack`).
-   The template repo is a special case: `PACK_SLUG: building-a-software-pack` routes to
-   `packs.nebari.dev/building-a-software-pack/` but deploys to the `nebari-software-pack-template`
-   CF Pages project.
-
-3. **Add your pack to `tracked-packs.yaml`** in
-   [software-pack-dashboard](https://github.com/nebari-dev/software-pack-dashboard) if it is
-   not already there. The dashboard schema is at
-   `nebari-dev/software-pack-dashboard/schema/pack-metadata.schema.json`.
-
-4. **Set `params.logoLink = "https://packs.nebari.dev/"` in `hugo.toml`** so the header
-   logo returns to the portal.
-
-### How it works
-
-- **Production:** push to `main` builds Hugo with `baseURL https://packs.nebari.dev/<slug>/`
-  and deploys to the pack's Cloudflare Pages project.
-- **PR previews:** every pull request builds with `baseURL https://<alias>.<slug>.pages.dev/`
-  and deploys to a preview deployment; a bot comments the preview URL on the PR.
-- **Fork PRs:** the build and link-check run, but the deploy step is skipped (fork PRs
-  cannot read org secrets).
-- **Cleanup:** when a PR closes (merged or not), `docs-preview-cleanup.yml` deletes that
-  branch's preview deployments. Direct Upload deploys are not tied to the git branch
-  lifecycle, so without this previews would linger after the branch is gone.
-
-The edge Worker at `packs.nebari.dev` proxies `/<slug>/*` to `<slug>.pages.dev/*`
-transparently. For packs in `tracked-packs.yaml` with `docs_site: true`, the route is
-generated automatically. The `building-a-software-pack` route for this template repo is
-wired in the dashboard's static extra-routes map.
+- No serverless auto-annotation: Nuclio, which CVAT uses for it, stays off.
+- CVAT's built-in cloud storage needs static keys stored in CVAT and cannot use workload identity. Offer data through a [connected file share](#connected-file-share) instead.
+- One CVAT per namespace: the NebariApp and the chart's objects have fixed names.
+- The public gateway only: the NebariApp's `gateway: public` is fixed; `gateway.name` and `gateway.namespace` only tell the NetworkPolicies where the gateway's pods are.
+- Pod Security `baseline`, not `restricted`: the backend's permission-fix init container runs as root.
+- The data volume is ReadWriteOnce by default, so every backend pod runs on one node: a node loss is an outage until the pods start again on another node in the volume's zone. ReadWriteMany storage lifts this (`cvat.cvat.backend.defaultStorage.accessModes` and `affinity: {}`).
+- amd64 only.
+- No install without the nebari-operator: the login depends on the NebariApp's Keycloak client and the Nebari gateway.
+- The `cvat.cvat.backend` lists replace the chart's when set: copy the login module's entries into yours (the render fails otherwise).
+- Upgrades and CVE fixes are by hand ([Upgrading CVAT](#upgrading-cvat)).
 
 ## License
 
-Apache 2.0 - see [LICENSE](LICENSE).
+This repository is licensed under the Apache License 2.0 ([LICENSE](LICENSE)). The vendored CVAT chart in `chart/charts/cvat` is CVAT's, under the MIT license ([chart/charts/cvat/LICENSE](chart/charts/cvat/LICENSE)), and each of its subcharts carries its own license in its archive.
