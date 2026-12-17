@@ -1,0 +1,25 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  # No `branches:` filter, so stacked PRs are tested too (see lint.yaml).
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # The login module's tests (tests/), run exactly as locally: each file's
+  # `# Run:` line, through `make -C dev test`. They need no cluster and no
+  # CVAT, only uv and the pinned packages in those lines.
+  login-module:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Tests
+        run: make -C dev test

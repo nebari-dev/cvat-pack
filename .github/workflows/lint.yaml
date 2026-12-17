@@ -1,0 +1,92 @@
+name: Lint
+
+on:
+  push:
+    branches: [main]
+  # No `branches:` filter. That key filters on the PR's base branch, so a
+  # stacked PR (opened against another feature branch) would run no checks.
+  pull_request:
+
+# Read the repository, nothing else.
+permissions:
+  contents: read
+
+env:
+  # The Helm that renders this chart in production is the one bundled in Argo
+  # CD's repo-server, not whatever is newest. Argo CD v3.4.4 (what Nebari
+  # installs: argo-cd chart 9.7.1) bundles Helm 3.19.4, per
+  # hack/tool-versions.sh at that tag. Bump this with Argo CD.
+  HELM_VERSION: v3.19.4
+  KUBECONFORM_VERSION: v0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  # mikefarah yq v4: the render checks in dev/Makefile use its syntax.
+  YQ_VERSION: v4.53.3
+  YQ_SHA256: fa52a4e758c63d38299163fbdd1edfb4c4963247918bf9c1c5d31d84789eded4
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Set up kubeconform
+        run: |
+          curl -fsSLo /tmp/kubeconform.tgz \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  /tmp/kubeconform.tgz" | sha256sum -c -
+          sudo tar -xzf /tmp/kubeconform.tgz -C /usr/local/bin kubeconform
+
+      - name: Set up yq
+        run: |
+          curl -fsSLo /tmp/yq \
+            "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+          echo "${YQ_SHA256}  /tmp/yq" | sha256sum -c -
+          sudo install -m 0755 /tmp/yq /usr/local/bin/yq
+
+      - name: Tool versions
+        run: helm version --short && kubeconform -v && yq --version
+
+      - name: Lint
+        run: make -C dev lint
+
+      - name: Render and render guards
+        run: make -C dev template
+
+      - name: Schema check (kubeconform)
+        run: make -C dev kubeconform
+
+      # What the release workflow does (nebari-dev/.github pack-release.yaml),
+      # so a chart that cannot be packaged fails here rather than on main.
+      - name: Package, as the release does
+        run: |
+          helm dependency update chart
+          helm package chart --destination "${RUNNER_TEMP}/package"
+          git checkout -- chart/Chart.lock
+
+  # The vendored CVAT chart is the upstream chart plus patches/, nothing else:
+  # re-vendor it from the tag in its Chart.yaml and compare. Its own job, as
+  # it fetches from GitHub and the upstream chart repositories.
+  vendored:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Vendored CVAT chart matches upstream plus patches
+        run: |
+          # The CVAT release this pack vendors: chart/Chart.yaml's appVersion.
+          tag=$(sed -n 's/^appVersion: *//p' chart/Chart.yaml | tr -d '"')
+          CVAT_CHART_DIR="${RUNNER_TEMP}/cvat" scripts/vendor-cvat.sh "$tag"
+          diff -r --exclude=Chart.lock chart/charts/cvat "${RUNNER_TEMP}/cvat"
+          # Chart.lock differs only in the time Helm wrote it.
+          diff <(grep -v '^generated:' chart/charts/cvat/Chart.lock) \
+               <(grep -v '^generated:' "${RUNNER_TEMP}/cvat/Chart.lock")

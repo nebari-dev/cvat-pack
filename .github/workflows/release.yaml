@@ -1,0 +1,30 @@
+name: Release Chart
+
+# Releases the chart through the shared reusable workflow in nebari-dev/.github.
+# Fires on any push to main that changes chart/Chart.yaml, typically a version
+# bump. The reusable workflow reads chart/Chart.yaml, skips when a release
+# named `nebari-cvat-pack-<version>` already exists, packages the chart,
+# creates that GitHub Release, and opens a PR against
+# nebari-dev/helm-repository, which publishes to quay.io/nebari/charts once
+# merged.
+#
+# NEBARI_HELM_REPO_TOKEN is the Nebari organization secret the sync step uses
+# to open that PR; an organization admin grants this repository access to it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "chart/Chart.yaml"
+
+jobs:
+  release:
+    uses: nebari-dev/.github/.github/workflows/pack-release.yaml@v1
+    with:
+      chart-path: chart
+      chart-name: nebari-cvat-pack
+      # No first-party image tags to pin: the chart runs CVAT's, Postgres's
+      # and the CVAT chart's images by digest, none built here.
+      tag-paths: ""
+    secrets:
+      NEBARI_HELM_REPO_TOKEN: ${{ secrets.NEBARI_HELM_REPO_TOKEN }}
