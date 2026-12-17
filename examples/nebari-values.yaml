@@ -1,0 +1,91 @@
+# Example values: CVAT for one team, in that team's namespace, on that team's
+# nodes, with a read-only connected file share. Everything here is an example
+# (example.com, team-a); replace it with your cluster's names. CI renders this
+# file (make -C dev template kubeconform).
+#
+# Before the first sync: the Secrets cvat-postgres-secret, cvat-redis-secret
+# and cvat-kvrocks-secret in the namespace, and the claim team-a-share if you
+# keep the share (README.md, "Before the first sync").
+
+hostname: cvat.example.com
+
+global:
+  login:
+    # Only members of /team-a get in; members of /team-a-cvat-admins are CVAT
+    # admins. Everyone joins the team-a organization as maintainer.
+    groups: ["/team-a"]
+    adminGroups: ["/team-a-cvat-admins"]
+    organization:
+      slug: team-a
+      name: Team A
+      role: maintainer
+    keycloak:
+      url: https://keycloak.example.com
+      # internalURL and realm: the defaults (Nebari's in-cluster Keycloak,
+      # realm nebari).
+
+landingPage:
+  displayName: CVAT (Team A)
+  description: Team A's Computer Vision Annotation Tool
+
+# The landing page's health check reaches the UI (port 8000): Nebari's
+# landing webapi.
+frontendClients:
+  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: nebari-system}}
+    podSelector: {matchLabels: {app.kubernetes.io/name: nebari-landing, app.kubernetes.io/component: webapi}}
+
+postgres:
+  storageClassName: gp3
+  tolerations:
+    - {key: dedicated, operator: Equal, value: team-a, effect: NoSchedule}
+
+cvat:
+  cvat:
+    # Every CVAT pod, Postgres included (postgres.nodeSelector is empty). Merges
+    # with the chart's kubernetes.io/arch: amd64.
+    nodeSelector:
+      node-pool: team-a
+    backend:
+      defaultStorage:
+        storageClassName: gp3
+      tolerations:
+        - {key: dedicated, operator: Equal, value: team-a, effect: NoSchedule}
+      # The connected file share: a read-only claim made outside this chart
+      # (an S3 bucket through the Mountpoint for S3 CSI driver, an NFS
+      # export, ...), as one folder under CVAT's share root,
+      # /home/django/share. These lists replace the chart's, so the login
+      # module's entries come first, as in chart/values.yaml.
+      additionalVolumes:
+        - name: nebari-cvat
+          configMap:
+            name: nebari-cvat-gateway-auth
+        - name: team-share
+          persistentVolumeClaim:
+            claimName: team-a-share
+            readOnly: true
+      additionalVolumeMounts:
+        - name: nebari-cvat
+          mountPath: /opt/nebari/nebari_cvat
+          readOnly: true
+        - name: team-share
+          mountPath: /home/django/share/team-a
+          readOnly: true
+    frontend:
+      tolerations:
+        - {key: dedicated, operator: Equal, value: team-a, effect: NoSchedule}
+    opa:
+      tolerations:
+        - {key: dedicated, operator: Equal, value: team-a, effect: NoSchedule}
+    kvrocks:
+      defaultStorage:
+        storageClassName: gp3
+      tolerations:
+        - {key: dedicated, operator: Equal, value: team-a, effect: NoSchedule}
+  redis:
+    master:
+      nodeSelector:
+        node-pool: team-a
+      persistence:
+        storageClass: gp3
+      tolerations:
+        - {key: dedicated, operator: Equal, value: team-a, effect: NoSchedule}
