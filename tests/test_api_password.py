@@ -2,7 +2,7 @@
 # and Django's CSRF checks on. CVAT itself is not needed: cvat.urls is
 # replaced by a URL conf with one view that names the request's user. Versions are the cvat/server image's
 # (cvat/requirements/base.txt at the chart's tag).
-# Run: uv run --no-project --with "django==5.2.18" --with "pyjwt[crypto]==2.15.1" --with "djangorestframework==3.18.3" python -I tests/test_api_password.py
+# Run: uv run --no-project --python 3.12 --with "django==5.2.18" --with "pyjwt[crypto]==2.15.1" --with "djangorestframework==3.18.3" python -I tests/test_api_password.py
 import os, sys, types
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "chart", "files"))
 sys.dont_write_bytecode = True  # no __pycache__ beside the files the chart packages
@@ -27,6 +27,7 @@ settings.configure(
     NEBARI_OIDC_ISSUER="i", NEBARI_OIDC_JWKS_URL="u", NEBARI_OIDC_CLIENT_ID="c", NEBARI_CVAT_ORG_SLUG="",
     NEBARI_CVAT_ADMIN_GROUPS=["/cvat-admins"], NEBARI_CVAT_ALLOWED_GROUPS=[],
     IAM_ADMIN_ROLE="admin", IAM_DEFAULT_ROLE="user",
+    NEBARI_CVAT_API_PASSWORD=True,  # global.login.apiPassword.enabled
 )
 django.setup()
 from django.core.management import call_command
@@ -105,4 +106,14 @@ check("POST remove -> 200", r.status_code == 200 and b"removed" in r.content)
 check("no usable password after remove", not alice().has_usable_password() and not alice().check_password(pw2))
 check("password login refused after remove", not Client().login(username="alice", password=pw2))
 check("REST token revoked on remove", not Token.objects.filter(user=alice()).exists())
+
+# Switched off (the chart's default): the path is not routed at all.
+import importlib
+from django.urls import clear_url_caches
+import nebari_cvat.urls
+settings.NEBARI_CVAT_API_PASSWORD = False
+importlib.reload(nebari_cvat.urls); clear_url_caches()
+check("switched off: the page is not served (404), through the gateway too", c.get(URL, **gw).status_code == 404)
+check("switched off: a post is not served either", c.post(URL, {"action":"generate"}, **gw).status_code in (403, 404) and not alice().has_usable_password())
+check("switched off: CVAT's own URLs still are", c.get("/whoami", **gw).content == b"alice")
 print(f"{ok} passed")

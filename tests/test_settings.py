@@ -1,7 +1,7 @@
 # nebari_cvat.settings over a stand-in for cvat.settings.production: the
 # middleware lands right after Django's AuthenticationMiddleware, the env is
 # parsed, and this module's INFO lines reach the pod log. No Django needed.
-# Run: uv run --no-project python -I tests/test_settings.py
+# Run: uv run --no-project --python 3.12 python -I tests/test_settings.py
 import io, logging, logging.config, os, sys, types
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "chart", "files"))
 sys.dont_write_bytecode = True  # no __pycache__ beside the files the chart packages
@@ -56,8 +56,15 @@ finally:
 check("this module's INFO lines reach the console handler", "gateway login: alice" in buf.getvalue())
 check("other modules' INFO lines stay as CVAT has them", "dropped" not in buf.getvalue())
 
+check("API password page off when NEBARI_CVAT_API_PASSWORD is unset", s.NEBARI_CVAT_API_PASSWORD is False)
+import importlib
+for value, want in (("true", True), ("True", True), ("false", False), ("", False), ("1", False)):
+    os.environ["NEBARI_CVAT_API_PASSWORD"] = value; del sys.modules["nebari_cvat.settings"]
+    check(f"NEBARI_CVAT_API_PASSWORD={value!r} -> {want}", importlib.import_module("nebari_cvat.settings").NEBARI_CVAT_API_PASSWORD is want)
+del os.environ["NEBARI_CVAT_API_PASSWORD"]
+
 del os.environ["NEBARI_CVAT_ALLOWED_GROUPS"]; del sys.modules["nebari_cvat.settings"]
-import importlib; s2 = importlib.import_module("nebari_cvat.settings")
+s2 = importlib.import_module("nebari_cvat.settings")
 check("no allowed groups set -> no gate (acknowledgeAllUsers)", s2.NEBARI_CVAT_ALLOWED_GROUPS == [])
 del os.environ["NEBARI_OIDC_CLIENT_ID"]; del sys.modules["nebari_cvat.settings"]
 try: importlib.import_module("nebari_cvat.settings"); started = True

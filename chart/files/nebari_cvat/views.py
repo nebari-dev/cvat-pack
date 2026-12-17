@@ -1,6 +1,7 @@
 # The API password page: gives a signed-in user a password for their CVAT
 # account, for API clients that can only log in with a username and password
 # (FiftyOne's CVAT backend posts to /api/auth/login and has no token option).
+# Served only when NEBARI_CVAT_API_PASSWORD is on (urls.py).
 #
 # Accounts created by the gateway login have no usable password, and CVAT's
 # own password change needs the old one, so without this page those clients
@@ -71,8 +72,7 @@ def _form(request, error=""):
     return (
         (f'<div class="error"><p>{html.escape(error)}</p></div>' if error else "")
         + f"""<p>A password for scripts that sign in to this annotation server
-with a username and password, such as FiftyOne's CVAT annotation backend from a
-notebook. You sign in here through the platform login; the password is only
+with a username and password, such as a CVAT client library in a notebook. You sign in here through the platform login; the password is only
 for those scripts and works only from inside the cluster.</p>
 <p class="note">Username: <code>{html.escape(user.get_username())}</code><br>{state}</p>
 <p>The password is generated for you and shown once. Making a new one, or
@@ -129,6 +129,6 @@ def api_password(request):
         f"""<p class="note">Username: <code>{html.escape(user.get_username())}</code><br>
 API password: <code id="api-password">{password}</code></p>
 <p>Copy it now: it is not shown again. If you lose it, generate a new one here.
-Keep it out of notebooks you share; read it with <code>getpass</code> or set
-<code>FIFTYONE_CVAT_PASSWORD</code> in your own session.</p>"""
+Keep it out of notebooks you share; read it with <code>getpass</code> or from
+an environment variable set in your own session.</p>"""
     )

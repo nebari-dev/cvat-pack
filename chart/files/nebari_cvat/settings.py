@@ -32,7 +32,7 @@ AUTHENTICATION_BACKENDS = [
     "nebari_cvat.gateway_auth.GatewayTokenBackend",
 ]
 
-# CVAT's URLs plus the API password page (views.py).
+# CVAT's URLs, plus the API password page (views.py) when it is on.
 ROOT_URLCONF = "nebari_cvat.urls"
 
 # This module's log lines at INFO, to the pod log: who signed in, whether as
@@ -55,9 +55,9 @@ NEBARI_OIDC_CLIENT_ID = os.environ["NEBARI_OIDC_CLIENT_ID"]
 
 # Keycloak groups admitted to this instance (full paths, as in the token's
 # `groups` claim). Empty: any realm user. The gateway's SecurityPolicy checks
-# the same list (the gateway chart's `groups`); checking it here as well means
-# the instance does not depend on the gateway's configuration for who gets in.
-# Keep the two lists the same.
+# the same list (both come from global.login.groups); checking it here as well
+# means the instance does not depend on the gateway's configuration for who
+# gets in.
 NEBARI_CVAT_ALLOWED_GROUPS = [
     g.strip() for g in os.environ.get("NEBARI_CVAT_ALLOWED_GROUPS", "").split(",") if g.strip()
 ]
@@ -76,3 +76,8 @@ NEBARI_CVAT_ORG_ROLE = os.environ.get("NEBARI_CVAT_ORG_ROLE", "maintainer")
 NEBARI_CVAT_ADMIN_GROUPS = [
     g.strip() for g in os.environ.get("NEBARI_CVAT_ADMIN_GROUPS", "").split(",") if g.strip()
 ]
+
+# The API password page (views.py): served only when this is "true"
+# (global.login.apiPassword.enabled). A password it made keeps working after
+# its user leaves the admitted groups, so it is off unless asked for.
+NEBARI_CVAT_API_PASSWORD = os.environ.get("NEBARI_CVAT_API_PASSWORD", "").strip().lower() == "true"

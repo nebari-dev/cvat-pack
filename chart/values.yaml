@@ -45,6 +45,15 @@ global:
       name: ""        # display name; the slug if empty
       role: maintainer
 
+    # The API password page (https://<hostname>/api/nebari/api-password): a
+    # signed-in user generates a password for their CVAT account, for scripts
+    # that sign in with a username and password from inside the cluster
+    # (apiClients). Off: the page is not served. A password, like a CVAT
+    # access token, keeps working after its user leaves the groups above
+    # (README.md, "API password").
+    apiPassword:
+      enabled: false
+
     keycloak:
       # Keycloak's public https URL, as the browser reaches it: the sign-in
       # and sign-out pages, and the issuer (iss) of the tokens. Required.
@@ -219,7 +228,7 @@ cvat:
       # tests/test_module_hash.py fails while it is stale. Annotations merge:
       # yours are kept beside it.
       annotations:
-        nebari.dev/gateway-auth-sha256: "f819d8573bcfd71e"
+        nebari.dev/gateway-auth-sha256: "7daaf1734d29e43d"
 
       # The login module's settings, on every backend pod. A map, so the
       # entries you add merge with these. The upstream chart renders each
@@ -236,6 +245,7 @@ cvat:
         NEBARI_CVAT_ORG_SLUG: '{{ .Values.global.login.organization.slug }}'
         NEBARI_CVAT_ORG_NAME: '{{ .Values.global.login.organization.name | default .Values.global.login.organization.slug }}'
         NEBARI_CVAT_ORG_ROLE: '{{ .Values.global.login.organization.role | default "maintainer" }}'
+        NEBARI_CVAT_API_PASSWORD: '{{ if .Values.global.login.apiPassword.enabled }}true{{ else }}false{{ end }}'
         # One organization per instance when there is a shared one: only a
         # CVAT admin may create another (the login module creates the shared
         # one itself). Otherwise CVAT's default.

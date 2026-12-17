@@ -1,7 +1,7 @@
 # The backend pods roll on a login-module change only if the hash in
 # chart/values.yaml (cvat.cvat.backend.annotations) is the module's. This
 # fails when it is stale, and prints the value to put there.
-# Run: uv run --no-project python -I tests/test_module_hash.py
+# Run: uv run --no-project --python 3.12 python -I tests/test_module_hash.py
 import glob, hashlib, os, re, sys
 here = os.path.dirname(os.path.abspath(__file__))
 files = sorted(glob.glob(os.path.join(here, "..", "chart", "files", "nebari_cvat", "*.py")))

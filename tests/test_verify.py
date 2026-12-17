@@ -1,7 +1,7 @@
 # Unit check of nebari_cvat.gateway_auth.verify() against a local key set.
 # Versions are the cvat/server image's (cvat/requirements/base.txt at the
 # chart's tag): the key-set caching checked at the end is PyJWT's.
-# Run: uv run --no-project --with "django==5.2.18" --with "pyjwt[crypto]==2.15.1" python -I tests/test_verify.py
+# Run: uv run --no-project --python 3.12 --with "django==5.2.18" --with "pyjwt[crypto]==2.15.1" python -I tests/test_verify.py
 import json, sys, threading, time, http.server
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "chart", "files"))

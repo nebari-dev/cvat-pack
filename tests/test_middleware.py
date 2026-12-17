@@ -2,7 +2,7 @@
 # what ends one, the group gate, the admin sync and the register block. CVAT
 # itself is not needed: cvat.urls is replaced by a URL conf with one view that
 # names the request's user. Versions are the cvat/server image's.
-# Run: uv run --no-project --with "django==5.2.18" --with "pyjwt[crypto]==2.15.1" --with "djangorestframework==3.18.3" python -I tests/test_middleware.py
+# Run: uv run --no-project --python 3.12 --with "django==5.2.18" --with "pyjwt[crypto]==2.15.1" --with "djangorestframework==3.18.3" python -I tests/test_middleware.py
 import os, sys, types
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "chart", "files"))
 sys.dont_write_bytecode = True  # no __pycache__ beside the files the chart packages
@@ -132,6 +132,9 @@ check("POST /api/auth/register -> 403", Client().post("/api/auth/register", {"us
 check("with a trailing slash -> 403", Client().post("/api/auth/register/", {"username": "x"}).status_code == 403)
 check("signed in through the gateway -> 403", c.post("/api/auth/register", {"username": "x"}, **gw("bob")).status_code == 403)
 check("GET -> 403", Client().get("/api/auth/register").status_code == 403)
+
+# --- the API password page is off unless switched on (test_api_password.py)
+check("API password page not served by default -> 404", c.get("/api/nebari/api-password", **gw("bob")).status_code == 404)
 
 # --- what is not a gateway token is left to CVAT
 check("a CVAT access token (Bearer prefix.secret) is not treated as a gateway token", who(Client(), HTTP_AUTHORIZATION="Bearer AbCd1234.s3cr3tpart") == "anon")

@@ -110,6 +110,8 @@ template:
 	  bad=$$($(YQ) 'select(.spec.template.spec.initContainers) | .spec.template.spec.initContainers[] | select(.name == "user-data-permission-fix") | select(.resources.requests.cpu != "10m" or .securityContext.allowPrivilegeEscalation != false) | .name' $(DIR)/$$f.yaml); \
 	  [ -z "$$bad" ] || { echo "FAIL $$f: the permission fix without its own resources or security context"; exit 1; }; \
 	done
+	@# The API password page is off unless switched on.
+	@[ "$$($(YQ) 'select(.metadata.name == "cvat-backend-server") | .spec.template.spec.containers[0].env[] | select(.name == "NEBARI_CVAT_API_PASSWORD") | .value' $(DIR)/minimal.yaml)" = "false" ] || { echo "FAIL: NEBARI_CVAT_API_PASSWORD is not false by default"; exit 1; }
 	@echo "PASS render checks"
 	@# Render guards: each of these must fail with its message.
 	@$(MAKE) --no-print-directory guard GUARD_DIR=$(DIR) NAME="no hostname" WANT="hostname is required" \
