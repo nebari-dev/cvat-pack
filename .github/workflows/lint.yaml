@@ -61,7 +61,9 @@ jobs:
         run: make -C dev kubeconform
 
       # What the release workflow does (nebari-dev/.github pack-release.yaml),
-      # so a chart that cannot be packaged fails here rather than on main.
+      # so a chart that cannot be packaged fails here rather than on main. The
+      # release packages with the newest Helm (it pins none), not the one
+      # above; for this chart the two give the same render.
       - name: Package, as the release does
         run: |
           helm dependency update chart
@@ -70,7 +72,9 @@ jobs:
 
   # The vendored CVAT chart is the upstream chart plus patches/, nothing else:
   # re-vendor it from the tag in its Chart.yaml and compare. Its own job, as
-  # it fetches from GitHub and the upstream chart repositories.
+  # it fetches from GitHub and the upstream chart repositories (six of them,
+  # Bitnami's among them): keep it out of the required checks, so an outage
+  # there does not block every PR.
   vendored:
     runs-on: ubuntu-latest
     steps:

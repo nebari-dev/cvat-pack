@@ -6,7 +6,7 @@ description: >-
   plus the NebariApp, routes, SecurityPolicy, NetworkPolicies, Postgres and a
   gateway login module that signs users in to CVAT from their Keycloak token.
 type: application
-version: 0.1.0
+version: 0.1.0-alpha.1
 # The CVAT release the vendored chart and the pinned images are.
 appVersion: "v2.85.0"
 kubeVersion: ">= 1.23.0-0"

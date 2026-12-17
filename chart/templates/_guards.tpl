@@ -11,6 +11,14 @@ reaching the cluster. Included once, from nebariapp.yaml.
 {{- if and (not $login.groups) (ne $login.acknowledgeAllUsers true) -}}
 {{- fail "global.login.groups is empty, which admits every user of the Keycloak realm. List the groups to admit (full paths, e.g. /team-a), or set global.login.acknowledgeAllUsers: true." -}}
 {{- end -}}
+{{- /* CVAT receives the group lists joined with commas, while the gateway
+       keeps each name whole: a name with a comma would split into two in
+       CVAT. */ -}}
+{{- range concat ($login.groups | default list) ($login.adminGroups | default list) -}}
+{{- if contains "," . -}}
+{{- fail (printf "global.login group %q contains a comma, which CVAT would read as two groups. Rename the group or leave it out." .) -}}
+{{- end -}}
+{{- end -}}
 
 {{- /* The login module's wiring lives in lists, and Helm replaces a list
        you set rather than merging it: an override that drops these entries

@@ -20,12 +20,13 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: default
+  # The project nebari-infrastructure-core makes for apps; its default project allows no source repositories.
+  project: nebari-apps
   source:
     repoURL: https://github.com/nebari-dev/cvat-pack.git
     # A release tag (nebari-cvat-pack-<version>, made by the release
     # workflow), or a commit SHA. Never a branch.
-    targetRevision: nebari-cvat-pack-0.1.0
+    targetRevision: nebari-cvat-pack-0.1.0-alpha.1
     path: chart
     helm:
       # The CVAT chart names its workloads, Services and Secrets after the

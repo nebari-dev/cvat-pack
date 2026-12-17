@@ -128,6 +128,8 @@ template:
 	  ARGS="$(MINIMAL) --set cvat.cvat.backend.serviceAccount.name=default"
 	@$(MAKE) --no-print-directory guard GUARD_DIR=$(DIR) NAME="the backend's account for the other pods" WANT="needs a name of its own: not default, and not the backend's" \
 	  ARGS="$(MINIMAL) --set cvat.cvat.serviceAccountName=cvat"
+	@$(MAKE) --no-print-directory guard GUARD_DIR=$(DIR) NAME="a group name with a comma" WANT="contains a comma" \
+	  ARGS="$(MINIMAL) --set-json 'global.login.adminGroups=[\"/a,b\"]'"
 	@$(HELM) template $(RELEASE) $(CHART) -n $(NAMESPACE) --set hostname=h --set global.login.keycloak.url=https://kc \
 	  --set global.login.acknowledgeAllUsers=true > /dev/null && echo "PASS guard: acknowledgeAllUsers renders without groups"
 	@$(CLEAN)

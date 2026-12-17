@@ -27,7 +27,8 @@ spec:
     # control plane never runs discovery and the issuer is inert. It is the
     # public https URL, as the nebari-operator writes it: the token's iss, and
     # what Envoy Gateway v1.9.1 and later require there (an http issuer is
-    # refused at admission).
+    # rejected at translation: the policy goes Accepted=False and its routes
+    # fail closed).
     provider:
       issuer: {{ include "nebari-cvat-pack.realmPublic" . | quote }}
       tokenEndpoint: {{ printf "%s/protocol/openid-connect/token" (include "nebari-cvat-pack.realmInternal" .) | quote }}
