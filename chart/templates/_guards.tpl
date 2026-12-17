@@ -37,6 +37,10 @@ reaching the cluster. Included once, from nebariapp.yaml.
 {{- if and .Values.serviceAccount.create (has (include "nebari-cvat-pack.serviceAccountName" .) (list "" "default")) -}}
 {{- fail "serviceAccount.create needs a name of its own in cvat.cvat.backend.serviceAccount.name (not default)." -}}
 {{- end -}}
+{{- $services := include "nebari-cvat-pack.servicesAccountName" . -}}
+{{- if and .Values.serviceAccount.create (or (eq $services "default") (eq $services (include "nebari-cvat-pack.serviceAccountName" .))) -}}
+{{- fail "cvat.cvat.serviceAccountName (the account of the frontend, OPA, Kvrocks and Postgres) needs a name of its own: not default, and not the backend's, which may carry a cloud identity." -}}
+{{- end -}}
 
 {{- /* Routing and sign-in are this chart's. The CVAT chart's Ingress or
        Traefik would publish CVAT beside the gateway's login. */ -}}

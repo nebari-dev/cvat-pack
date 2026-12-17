@@ -95,6 +95,21 @@ template:
 	@# The gateway admits only the example's group, and CVAT checks the same list.
 	@[ "$$($(YQ) 'select(.kind == "SecurityPolicy") | .spec.authorization.rules[0].principal.jwt.claims[0].values | join(",")' $(DIR)/example.yaml)" = "/team-a" ] || { echo "FAIL: SecurityPolicy groups"; exit 1; }
 	@[ "$$($(YQ) 'select(.metadata.name == "cvat-backend-server") | .spec.template.spec.containers[0].env[] | select(.name == "NEBARI_CVAT_ALLOWED_GROUPS") | .value' $(DIR)/example.yaml)" = "/team-a" ] || { echo "FAIL: NEBARI_CVAT_ALLOWED_GROUPS"; exit 1; }
+	@# Hardening (patches/pod-hardening.patch): every pod on an account of its
+	@# own, never the namespace's default; frontend, OPA, Kvrocks and Postgres on
+	@# cvat-services with no token; every CVAT container but the permission fix
+	@# with no privilege escalation, no capabilities and RuntimeDefault seccomp;
+	@# the permission fix with its own small resources.
+	@for f in example minimal; do \
+	  bad=$$($(YQ) 'select(.spec.template.spec) | select((.spec.template.spec.serviceAccountName // "default") == "default") | .kind + "/" + .metadata.name' $(DIR)/$$f.yaml); \
+	  [ -z "$$bad" ] || { echo "FAIL $$f: pods on the default account: $$bad"; exit 1; }; \
+	  bad=$$($(YQ) 'select(.spec.template.spec) | select(.metadata.name == "cvat-frontend" or .metadata.name == "cvat-opa" or .metadata.name == "cvat-kvrocks" or .metadata.name == "cvat-postgres") | select(.spec.template.spec.serviceAccountName != "cvat-services" or .spec.template.spec.automountServiceAccountToken != false) | .kind + "/" + .metadata.name' $(DIR)/$$f.yaml); \
+	  [ -z "$$bad" ] || { echo "FAIL $$f: not on cvat-services without a token: $$bad"; exit 1; }; \
+	  bad=$$($(YQ) 'select(.spec.template.metadata.labels.app == "cvat-app") | .spec.template.spec.containers[] | select(.securityContext.allowPrivilegeEscalation != false or (.securityContext.capabilities.drop // [] | contains(["ALL"]) | not) or .securityContext.seccompProfile.type != "RuntimeDefault" or .securityContext.runAsNonRoot != true) | .name' $(DIR)/$$f.yaml); \
+	  [ -z "$$bad" ] || { echo "FAIL $$f: CVAT containers without the hardened security context: $$bad"; exit 1; }; \
+	  bad=$$($(YQ) 'select(.spec.template.spec.initContainers) | .spec.template.spec.initContainers[] | select(.name == "user-data-permission-fix") | select(.resources.requests.cpu != "10m" or .securityContext.allowPrivilegeEscalation != false) | .name' $(DIR)/$$f.yaml); \
+	  [ -z "$$bad" ] || { echo "FAIL $$f: the permission fix without its own resources or security context"; exit 1; }; \
+	done
 	@echo "PASS render checks"
 	@# Render guards: each of these must fail with its message.
 	@$(MAKE) --no-print-directory guard GUARD_DIR=$(DIR) NAME="no hostname" WANT="hostname is required" \
@@ -109,6 +124,8 @@ template:
 	  ARGS="$(MINIMAL) --set cvat.ingress.enabled=true"
 	@$(MAKE) --no-print-directory guard GUARD_DIR=$(DIR) NAME="the default ServiceAccount" WANT="serviceAccount.create needs a name" \
 	  ARGS="$(MINIMAL) --set cvat.cvat.backend.serviceAccount.name=default"
+	@$(MAKE) --no-print-directory guard GUARD_DIR=$(DIR) NAME="the backend's account for the other pods" WANT="needs a name of its own: not default, and not the backend's" \
+	  ARGS="$(MINIMAL) --set cvat.cvat.serviceAccountName=cvat"
 	@$(HELM) template $(RELEASE) $(CHART) -n $(NAMESPACE) --set hostname=h --set global.login.keycloak.url=https://kc \
 	  --set global.login.acknowledgeAllUsers=true > /dev/null && echo "PASS guard: acknowledgeAllUsers renders without groups"
 	@$(CLEAN)

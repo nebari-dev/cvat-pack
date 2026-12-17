@@ -1,0 +1,234 @@
+diff --color -ruN a/templates/_helpers.tpl b/templates/_helpers.tpl
+--- a/templates/_helpers.tpl	2026-12-17 11:05:34
++++ b/templates/_helpers.tpl	2026-12-17 11:05:34
+@@ -217,10 +217,15 @@
+   {{ else }}
+   {{- toYaml .Values.cvat.backend.permissionFix.commandOverride | nindent 3 }}
+   {{- end }}
+-  {{- with merge $localValues.resources .Values.cvat.backend.resources }}
++  {{- /* Nebari patch (patches/pod-hardening.patch): permissionFix.resources, when set, instead of the server's resources (the scheduler counts the larger of an init container and the pod's containers), and permissionFix.securityContext. */}}
++  {{- with .Values.cvat.backend.permissionFix.resources | default (merge $localValues.resources .Values.cvat.backend.resources) }}
+   resources:
+   {{- toYaml . | nindent 3 }}
+   {{- end }}
++  {{- with .Values.cvat.backend.permissionFix.securityContext }}
++  securityContext:
++  {{- toYaml . | nindent 4 }}
++  {{- end }}
+   volumeMounts:
+   {{- if .Values.cvat.backend.defaultStorage.enabled }}
+     - mountPath: /home/django/data
+@@ -258,3 +263,10 @@
+ {{- $numWorkers := int (default 1 .numWorkers) -}}
+ {{- mul $numProcs $numWorkers -}}
+ {{- end -}}
++
++{{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext, added to every CVAT container's security context (allowPrivilegeEscalation, capabilities, seccompProfile). */}}
++{{- define "cvat.nebari.containerSecurityContext" -}}
++{{- with .Values.cvat.containerSecurityContext }}
++{{- toYaml . }}
++{{- end }}
++{{- end }}
+diff --color -ruN a/templates/cvat_backend/initializer/job.yml b/templates/cvat_backend/initializer/job.yml
+--- a/templates/cvat_backend/initializer/job.yml	2026-12-17 11:05:34
++++ b/templates/cvat_backend/initializer/job.yml	2026-12-17 11:05:34
+@@ -59,6 +59,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       restartPolicy: OnFailure
+       {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
+       {{- with .Values.cvat.nodeSelector }}
+diff --color -ruN a/templates/cvat_backend/server/deployment.yml b/templates/cvat_backend/server/deployment.yml
+--- a/templates/cvat_backend/server/deployment.yml	2026-12-17 11:05:34
++++ b/templates/cvat_backend/server/deployment.yml	2026-12-17 11:05:34
+@@ -80,6 +80,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+         - name: cvat-nginx
+           image: {{ .Values.cvat.backend.image }}:{{ .Values.cvat.backend.tag }}
+           imagePullPolicy: {{ .Values.cvat.backend.imagePullPolicy }}
+@@ -117,6 +119,8 @@
+             subPath: data
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       initContainers:
+       {{- include "cvat.backend.initContainers" . | nindent 8 }}
+       {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
+diff --color -ruN a/templates/cvat_backend/worker_annotation/deployment.yml b/templates/cvat_backend/worker_annotation/deployment.yml
+--- a/templates/cvat_backend/worker_annotation/deployment.yml	2026-12-17 11:05:34
++++ b/templates/cvat_backend/worker_annotation/deployment.yml	2026-12-17 11:05:34
+@@ -85,6 +85,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       initContainers:
+       {{- include "cvat.backend.initContainers" . | nindent 8 }}
+       {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
+diff --color -ruN a/templates/cvat_backend/worker_chunks/deployment.yml b/templates/cvat_backend/worker_chunks/deployment.yml
+--- a/templates/cvat_backend/worker_chunks/deployment.yml	2026-12-17 11:05:34
++++ b/templates/cvat_backend/worker_chunks/deployment.yml	2026-12-17 11:05:34
+@@ -82,6 +82,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
+       {{- with .Values.cvat.nodeSelector }}
+       nodeSelector:
+diff --color -ruN a/templates/cvat_backend/worker_consensus/deployment.yml b/templates/cvat_backend/worker_consensus/deployment.yml
+--- a/templates/cvat_backend/worker_consensus/deployment.yml	2026-12-17 11:05:34
++++ b/templates/cvat_backend/worker_consensus/deployment.yml	2026-12-17 11:05:34
+@@ -76,6 +76,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
+       {{- with .Values.cvat.nodeSelector }}
+       nodeSelector:
+diff --color -ruN a/templates/cvat_backend/worker_export/deployment.yml b/templates/cvat_backend/worker_export/deployment.yml
+--- a/templates/cvat_backend/worker_export/deployment.yml	2026-12-17 11:05:34
++++ b/templates/cvat_backend/worker_export/deployment.yml	2026-12-17 11:05:34
+@@ -86,6 +86,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       initContainers:
+       {{- include "cvat.backend.initContainers" . | nindent 8 }}
+       {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
+diff --color -ruN a/templates/cvat_backend/worker_import/deployment.yml b/templates/cvat_backend/worker_import/deployment.yml
+--- a/templates/cvat_backend/worker_import/deployment.yml	2026-12-17 11:05:34
++++ b/templates/cvat_backend/worker_import/deployment.yml	2026-12-17 11:05:34
+@@ -86,6 +86,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       initContainers:
+       {{- include "cvat.backend.initContainers" . | nindent 8 }}
+       {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
+diff --color -ruN a/templates/cvat_backend/worker_qualityreports/deployment.yml b/templates/cvat_backend/worker_qualityreports/deployment.yml
+--- a/templates/cvat_backend/worker_qualityreports/deployment.yml	2026-12-17 11:05:34
++++ b/templates/cvat_backend/worker_qualityreports/deployment.yml	2026-12-17 11:05:34
+@@ -76,6 +76,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
+       {{- with .Values.cvat.nodeSelector }}
+       nodeSelector:
+diff --color -ruN a/templates/cvat_backend/worker_utils/deployment.yml b/templates/cvat_backend/worker_utils/deployment.yml
+--- a/templates/cvat_backend/worker_utils/deployment.yml	2026-12-17 11:05:34
++++ b/templates/cvat_backend/worker_utils/deployment.yml	2026-12-17 11:05:34
+@@ -90,6 +90,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       initContainers:
+       {{- include "cvat.backend.initContainers" . | nindent 8 }}
+       {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
+diff --color -ruN a/templates/cvat_backend/worker_webhooks/deployment.yml b/templates/cvat_backend/worker_webhooks/deployment.yml
+--- a/templates/cvat_backend/worker_webhooks/deployment.yml	2026-12-17 11:05:34
++++ b/templates/cvat_backend/worker_webhooks/deployment.yml	2026-12-17 11:05:34
+@@ -81,6 +81,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       terminationGracePeriodSeconds: {{ .Values.cvat.backend.worker.webhooks.terminationGracePeriodSeconds | default 30 }}
+       {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
+       {{- with .Values.cvat.nodeSelector }}
+diff --color -ruN a/templates/cvat_frontend/deployment.yml b/templates/cvat_frontend/deployment.yml
+--- a/templates/cvat_frontend/deployment.yml	2026-12-17 11:05:34
++++ b/templates/cvat_frontend/deployment.yml	2026-12-17 11:05:34
+@@ -30,6 +30,11 @@
+         {{- toYaml . | nindent 8 }}
+         {{- end }}
+     spec:
++      {{- /* Nebari patch (patches/pod-hardening.patch): an account of its own (cvat.serviceAccountName), and no Kubernetes API token. */}}
++      {{- with .Values.cvat.serviceAccountName }}
++      serviceAccountName: {{ . }}
++      {{- end }}
++      automountServiceAccountToken: false
+       containers:
+         - name: cvat-frontend-app-container
+           image: {{ .Values.cvat.frontend.image }}:{{ .Values.cvat.frontend.tag }}
+@@ -62,6 +67,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       {{- with .Values.cvat.frontend.additionalVolumes }}
+       volumes:
+       {{- toYaml . | nindent 8 }}
+diff --color -ruN a/templates/cvat_kvrocks/statefulset.yml b/templates/cvat_kvrocks/statefulset.yml
+--- a/templates/cvat_kvrocks/statefulset.yml	2026-12-17 11:05:34
++++ b/templates/cvat_kvrocks/statefulset.yml	2026-12-17 11:05:34
+@@ -30,6 +30,11 @@
+         {{- toYaml . | nindent 8 }}
+       {{- end }}
+     spec:
++      {{- /* Nebari patch (patches/pod-hardening.patch): an account of its own (cvat.serviceAccountName), and no Kubernetes API token. */}}
++      {{- with .Values.cvat.serviceAccountName }}
++      serviceAccountName: {{ . }}
++      {{- end }}
++      automountServiceAccountToken: false
+       containers:
+         - name: cvat-kvrocks-app-container
+           image: {{ .Values.cvat.kvrocks.image }}:{{ .Values.cvat.kvrocks.tag }}
+@@ -86,6 +91,8 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+ 
+             # Workaround for <https://github.com/apache/kvrocks/issues/3135>.
+             # Can be removed after updating to Kvrocks 2.14+.
+diff --color -ruN a/templates/cvat_opa/deployment.yml b/templates/cvat_opa/deployment.yml
+--- a/templates/cvat_opa/deployment.yml	2026-12-17 11:05:34
++++ b/templates/cvat_opa/deployment.yml	2026-12-17 11:05:34
+@@ -30,6 +30,11 @@
+         {{- toYaml . | nindent 8 }}
+         {{- end }}
+     spec:
++      {{- /* Nebari patch (patches/pod-hardening.patch): an account of its own (cvat.serviceAccountName), and no Kubernetes API token. */}}
++      {{- with .Values.cvat.serviceAccountName }}
++      serviceAccountName: {{ . }}
++      {{- end }}
++      automountServiceAccountToken: false
+       containers:
+         - name: cvat-opa-app-container
+           image: {{ .Values.cvat.opa.image }}:{{ .Values.cvat.opa.tag }}
+@@ -72,6 +77,10 @@
+           volumeMounts:
+           {{- toYaml . | nindent 10 }}
+           {{- end }}
++          securityContext:
++            runAsNonRoot: true
++            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
++            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
+       {{- with .Values.cvat.opa.additionalVolumes }}
+       volumes:
+         {{- toYaml . | nindent 8 }}

@@ -217,9 +217,14 @@ Service name is release-redis-master for replication architecture and if Sentine
   {{ else }}
   {{- toYaml .Values.cvat.backend.permissionFix.commandOverride | nindent 3 }}
   {{- end }}
-  {{- with merge $localValues.resources .Values.cvat.backend.resources }}
+  {{- /* Nebari patch (patches/pod-hardening.patch): permissionFix.resources, when set, instead of the server's resources (the scheduler counts the larger of an init container and the pod's containers), and permissionFix.securityContext. */}}
+  {{- with .Values.cvat.backend.permissionFix.resources | default (merge $localValues.resources .Values.cvat.backend.resources) }}
   resources:
   {{- toYaml . | nindent 3 }}
+  {{- end }}
+  {{- with .Values.cvat.backend.permissionFix.securityContext }}
+  securityContext:
+  {{- toYaml . | nindent 4 }}
   {{- end }}
   volumeMounts:
   {{- if .Values.cvat.backend.defaultStorage.enabled }}
@@ -258,3 +263,10 @@ livenessProbe:
 {{- $numWorkers := int (default 1 .numWorkers) -}}
 {{- mul $numProcs $numWorkers -}}
 {{- end -}}
+
+{{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext, added to every CVAT container's security context (allowPrivilegeEscalation, capabilities, seccompProfile). */}}
+{{- define "cvat.nebari.containerSecurityContext" -}}
+{{- with .Values.cvat.containerSecurityContext }}
+{{- toYaml . }}
+{{- end }}
+{{- end }}

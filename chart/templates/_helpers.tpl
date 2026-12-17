@@ -84,3 +84,9 @@ values.yaml) includes them through tpl.
 {{- define "nebari-cvat-pack.serviceAccountName" -}}
 {{ .Values.cvat.cvat.backend.serviceAccount.name }}
 {{- end }}
+
+{{/* The account the frontend, OPA, Kvrocks and Postgres run as (a CVAT
+     chart value, read by this pack's patch and by postgres.yaml). */}}
+{{- define "nebari-cvat-pack.servicesAccountName" -}}
+{{ .Values.cvat.cvat.serviceAccountName }}
+{{- end }}

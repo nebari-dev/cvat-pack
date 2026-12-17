@@ -80,6 +80,8 @@ spec:
           {{- end }}
           securityContext:
             runAsNonRoot: true
+            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
+            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
         - name: cvat-nginx
           image: {{ .Values.cvat.backend.image }}:{{ .Values.cvat.backend.tag }}
           imagePullPolicy: {{ .Values.cvat.backend.imagePullPolicy }}
@@ -117,6 +119,8 @@ spec:
             subPath: data
           securityContext:
             runAsNonRoot: true
+            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
+            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
       initContainers:
       {{- include "cvat.backend.initContainers" . | nindent 8 }}
       {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}

@@ -30,6 +30,11 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
+      {{- /* Nebari patch (patches/pod-hardening.patch): an account of its own (cvat.serviceAccountName), and no Kubernetes API token. */}}
+      {{- with .Values.cvat.serviceAccountName }}
+      serviceAccountName: {{ . }}
+      {{- end }}
+      automountServiceAccountToken: false
       containers:
         - name: cvat-frontend-app-container
           image: {{ .Values.cvat.frontend.image }}:{{ .Values.cvat.frontend.tag }}
@@ -62,6 +67,8 @@ spec:
           {{- end }}
           securityContext:
             runAsNonRoot: true
+            {{- /* Nebari patch (patches/pod-hardening.patch): cvat.containerSecurityContext on every CVAT container. */}}
+            {{- include "cvat.nebari.containerSecurityContext" . | nindent 12 }}
       {{- with .Values.cvat.frontend.additionalVolumes }}
       volumes:
       {{- toYaml . | nindent 8 }}

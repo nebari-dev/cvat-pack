@@ -94,13 +94,18 @@ apiClients: []
 # landing page's health check.
 frontendClients: []
 
-# The ServiceAccount the CVAT backend pods run as (the server, every worker
-# and the migration Job). Its name is cvat.cvat.backend.serviceAccount.name,
-# the CVAT chart's own value. create: false leaves the backend on an account
-# that already exists under that name. No token is mounted.
+# The ServiceAccounts CVAT runs as, neither with a token mounted:
+#   cvat.cvat.backend.serviceAccount.name (cvat): the backend pods (the
+#     server, every worker and the migration Job), where a cloud identity for
+#     a connected file share goes.
+#   cvat.cvat.serviceAccountName (cvat-services): the frontend, OPA, Kvrocks
+#     and Postgres.
+# create: false leaves the pods on accounts that already exist under those
+# names.
 serviceAccount:
   create: true
-  # For IRSA or GKE Workload Identity. EKS Pod Identity needs none.
+  # On the backend's account: for IRSA or GKE Workload Identity. EKS Pod
+  # Identity needs none.
   annotations: {}
 
 # Postgres for CVAT: a StatefulSet on the official image, Service
@@ -129,6 +134,26 @@ cvat:
     nodeSelector:
       kubernetes.io/arch: amd64
 
+    # Added to every CVAT container's security context (this pack's patch,
+    # patches/pod-hardening.patch), beside the chart's runAsNonRoot. Every
+    # CVAT image runs as a non-root user and needs no capability. The
+    # permission-fix init container has its own
+    # (backend.permissionFix.securityContext).
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+      seccompProfile:
+        type: RuntimeDefault
+
+    # The account the frontend, OPA, Kvrocks and this chart's Postgres run
+    # as, without a Kubernetes API token (the patch sets
+    # automountServiceAccountToken: false on their pods). None of them calls
+    # the API, and an account of their own keeps them clear of anything bound
+    # to the namespace's default account or to the backend's. Rendered by
+    # this chart with serviceAccount.create.
+    serviceAccountName: cvat-services
+
     backend:
       # Pinned by digest, pulled from Docker Hub.
       image: cvat/server
@@ -150,6 +175,25 @@ cvat:
           - /home/django/data
           - /home/django/keys
           - /home/django/logs
+        # Its own resources (this pack's patch). Upstream gives it the
+        # server's, and the scheduler and quota count the larger of an init
+        # container and the pod's containers, which doubled what the backend
+        # reserved.
+        resources:
+          requests: {cpu: 10m, memory: 16Mi}
+          limits: {memory: 64Mi}
+        # The one CVAT container that runs as root (busybox, to chmod files
+        # the django user owns): no privilege escalation, and of root's
+        # capabilities only the two chmod -R needs (FOWNER for files it does
+        # not own, DAC_OVERRIDE to walk directories it could not read). Both
+        # are within Pod Security baseline.
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+            add: [DAC_OVERRIDE, FOWNER]
+          seccompProfile:
+            type: RuntimeDefault
 
       # The data volume (/home/django/data, keys, logs) is mounted read-write
       # by the server and every worker. ReadWriteOnce works on any block

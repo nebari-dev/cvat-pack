@@ -44,6 +44,11 @@ spec:
         {{- include "nebari-cvat-pack.labels" . | nindent 8 }}
         app.kubernetes.io/component: postgres
     spec:
+      # The account it shares with the frontend, OPA and Kvrocks, not the
+      # namespace's default one; no token.
+      {{- with include "nebari-cvat-pack.servicesAccountName" . }}
+      serviceAccountName: {{ . }}
+      {{- end }}
       automountServiceAccountToken: false
       securityContext:
         # The image's postgres uid/gid; fsGroup makes the volume writable.
