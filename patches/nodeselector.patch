@@ -1,0 +1,195 @@
+diff -ruN a/templates/cvat_backend/initializer/job.yml b/templates/cvat_backend/initializer/job.yml
+--- a/templates/cvat_backend/initializer/job.yml
++++ b/templates/cvat_backend/initializer/job.yml
+@@ -60,6 +60,11 @@
+           securityContext:
+             runAsNonRoot: true
+       restartPolicy: OnFailure
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with merge $localValues.affinity .Values.cvat.backend.affinity }}
+       affinity:
+       {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_backend/server/deployment.yml b/templates/cvat_backend/server/deployment.yml
+--- a/templates/cvat_backend/server/deployment.yml
++++ b/templates/cvat_backend/server/deployment.yml
+@@ -119,6 +119,11 @@
+             runAsNonRoot: true
+       initContainers:
+       {{- include "cvat.backend.initContainers" . | nindent 8 }}
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with merge $localValues.affinity .Values.cvat.backend.affinity }}
+       affinity:
+       {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_backend/worker_annotation/deployment.yml b/templates/cvat_backend/worker_annotation/deployment.yml
+--- a/templates/cvat_backend/worker_annotation/deployment.yml
++++ b/templates/cvat_backend/worker_annotation/deployment.yml
+@@ -87,6 +87,11 @@
+             runAsNonRoot: true
+       initContainers:
+       {{- include "cvat.backend.initContainers" . | nindent 8 }}
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with merge $localValues.affinity .Values.cvat.backend.affinity }}
+       affinity:
+       {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_backend/worker_chunks/deployment.yml b/templates/cvat_backend/worker_chunks/deployment.yml
+--- a/templates/cvat_backend/worker_chunks/deployment.yml
++++ b/templates/cvat_backend/worker_chunks/deployment.yml
+@@ -82,6 +82,11 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with merge $localValues.affinity .Values.cvat.backend.affinity }}
+       affinity:
+       {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_backend/worker_consensus/deployment.yml b/templates/cvat_backend/worker_consensus/deployment.yml
+--- a/templates/cvat_backend/worker_consensus/deployment.yml
++++ b/templates/cvat_backend/worker_consensus/deployment.yml
+@@ -76,6 +76,11 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with merge $localValues.affinity .Values.cvat.backend.affinity }}
+       affinity:
+       {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_backend/worker_export/deployment.yml b/templates/cvat_backend/worker_export/deployment.yml
+--- a/templates/cvat_backend/worker_export/deployment.yml
++++ b/templates/cvat_backend/worker_export/deployment.yml
+@@ -88,6 +88,11 @@
+             runAsNonRoot: true
+       initContainers:
+       {{- include "cvat.backend.initContainers" . | nindent 8 }}
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with merge $localValues.affinity .Values.cvat.backend.affinity }}
+       affinity:
+       {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_backend/worker_import/deployment.yml b/templates/cvat_backend/worker_import/deployment.yml
+--- a/templates/cvat_backend/worker_import/deployment.yml
++++ b/templates/cvat_backend/worker_import/deployment.yml
+@@ -88,6 +88,11 @@
+             runAsNonRoot: true
+       initContainers:
+       {{- include "cvat.backend.initContainers" . | nindent 8 }}
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with merge $localValues.affinity .Values.cvat.backend.affinity }}
+       affinity:
+       {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_backend/worker_qualityreports/deployment.yml b/templates/cvat_backend/worker_qualityreports/deployment.yml
+--- a/templates/cvat_backend/worker_qualityreports/deployment.yml
++++ b/templates/cvat_backend/worker_qualityreports/deployment.yml
+@@ -76,6 +76,11 @@
+           {{- end }}
+           securityContext:
+             runAsNonRoot: true
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with merge $localValues.affinity .Values.cvat.backend.affinity }}
+       affinity:
+       {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_backend/worker_utils/deployment.yml b/templates/cvat_backend/worker_utils/deployment.yml
+--- a/templates/cvat_backend/worker_utils/deployment.yml
++++ b/templates/cvat_backend/worker_utils/deployment.yml
+@@ -92,6 +92,11 @@
+             runAsNonRoot: true
+       initContainers:
+       {{- include "cvat.backend.initContainers" . | nindent 8 }}
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with merge $localValues.affinity .Values.cvat.backend.affinity }}
+       affinity:
+       {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_backend/worker_webhooks/deployment.yml b/templates/cvat_backend/worker_webhooks/deployment.yml
+--- a/templates/cvat_backend/worker_webhooks/deployment.yml
++++ b/templates/cvat_backend/worker_webhooks/deployment.yml
+@@ -82,6 +82,11 @@
+           securityContext:
+             runAsNonRoot: true
+       terminationGracePeriodSeconds: {{ .Values.cvat.backend.worker.webhooks.terminationGracePeriodSeconds | default 30 }}
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with merge $localValues.affinity .Values.cvat.backend.affinity }}
+       affinity:
+       {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_frontend/deployment.yml b/templates/cvat_frontend/deployment.yml
+--- a/templates/cvat_frontend/deployment.yml
++++ b/templates/cvat_frontend/deployment.yml
+@@ -66,6 +66,11 @@
+       volumes:
+       {{- toYaml . | nindent 8 }}
+       {{- end }}
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with .Values.cvat.frontend.affinity }}
+       affinity:
+         {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_kvrocks/statefulset.yml b/templates/cvat_kvrocks/statefulset.yml
+--- a/templates/cvat_kvrocks/statefulset.yml
++++ b/templates/cvat_kvrocks/statefulset.yml
+@@ -94,6 +94,11 @@
+       volumes:
+         {{- toYaml . | nindent 8 }}
+       {{- end }}
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with .Values.cvat.kvrocks.affinity }}
+       affinity:
+         {{- toYaml . | nindent 8 }}
+diff -ruN a/templates/cvat_opa/deployment.yml b/templates/cvat_opa/deployment.yml
+--- a/templates/cvat_opa/deployment.yml
++++ b/templates/cvat_opa/deployment.yml
+@@ -76,6 +76,11 @@
+       volumes:
+         {{- toYaml . | nindent 8 }}
+       {{- end }}
++      {{- /* Nebari patch (patches/nodeselector.patch): pod nodeSelector for every CVAT component. */}}
++      {{- with .Values.cvat.nodeSelector }}
++      nodeSelector:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
+       {{- with .Values.cvat.opa.affinity }}
+       affinity:
+         {{- toYaml . | nindent 8 }}

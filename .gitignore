@@ -1,12 +1,9 @@
 # Worktrees
 .worktrees/
 
-# Dev cache (cloned nebari-operator for local dev)
-dev/.cache/
-
-# Helm
-examples/wrap-existing-chart/chart/charts/
-*.tgz
+# Helm: packaged charts at the repo root (helm package). The subcharts under
+# chart/charts/cvat/charts/*.tgz are vendored on purpose and stay tracked.
+/*.tgz
 
 # Python
 __pycache__/
